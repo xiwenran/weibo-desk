@@ -182,7 +182,7 @@ export default function Home() {
   const handleExportNotice = useCallback(
     (notice: { ok: boolean; message: string }) => {
       addToast({
-        title: notice.ok ? "已写入 Obsidian" : "写入失败",
+        title: notice.ok ? "已写入笔记库" : "写入失败",
         body: notice.message,
       });
     },

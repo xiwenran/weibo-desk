@@ -4,7 +4,10 @@ import { InvalidParamsError } from "@/server/weibo/errors";
 import { jsonResponse, toErrorResponse } from "@/server/weibo/http";
 import {
   exportDiscussionToObsidianInbox,
+  formatDisplayPath,
   listObsidianTargetDirs,
+  loadNotesExportSettings,
+  saveNotesExportSettings,
 } from "@/server/feed/obsidian-export";
 import { getBloggerPost } from "@/server/feed/store";
 import type { ExportDiscussionEntry } from "@/server/feed/types";
@@ -14,23 +17,59 @@ export const dynamic = "force-dynamic";
 interface ExportRequestBody {
   title?: string;
   postId?: string | null;
+  notesRoot?: string;
   targetDir?: string;
   customMarkdown?: string;
   includeOriginal?: boolean;
   entries?: Array<{ role?: string; text?: string }>;
 }
 
-export async function GET() {
+interface SettingsPatchBody {
+  notesRoot?: string;
+  lastTargetDir?: string;
+}
+
+export async function GET(request: NextRequest) {
   try {
-    return jsonResponse({ ok: true, targets: listObsidianTargetDirs() });
+    const queryRoot = request.nextUrl.searchParams.get("root") ?? undefined;
+    const settings = loadNotesExportSettings(queryRoot);
+    return jsonResponse({
+      ok: true,
+      notesRoot: settings.notesRoot,
+      displayRoot: formatDisplayPath(settings.notesRoot),
+      lastTargetDir: settings.lastTargetDir,
+      targets: listObsidianTargetDirs(settings.notesRoot),
+    });
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = (await request.json().catch(() => null)) as SettingsPatchBody | null;
+    if (!body || typeof body !== "object") {
+      throw new InvalidParamsError("无效的配置请求体。");
+    }
+    const saved = saveNotesExportSettings({
+      notesRoot: typeof body.notesRoot === "string" ? body.notesRoot : undefined,
+      lastTargetDir: typeof body.lastTargetDir === "string" ? body.lastTargetDir : undefined,
+    });
+    return jsonResponse({
+      ok: true,
+      notesRoot: saved.notesRoot,
+      displayRoot: formatDisplayPath(saved.notesRoot),
+      lastTargetDir: saved.lastTargetDir,
+      targets: listObsidianTargetDirs(saved.notesRoot),
+    });
   } catch (error) {
     return toErrorResponse(error);
   }
 }
 
 /**
- * Explicit user-confirmed export into ~/Obsidian/<targetDir>/.
- * Paths are strictly constrained inside ~/Obsidian/ and never overwrite existing notes.
+ * Explicit user-confirmed export into <notesRoot>/<targetDir>/.
+ * Paths are strictly constrained inside the configured notes root and never overwrite existing files.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -57,6 +96,7 @@ export async function POST(request: NextRequest) {
 
     const result = exportDiscussionToObsidianInbox({
       title: typeof body.title === "string" ? body.title : "",
+      obsidianRoot: typeof body.notesRoot === "string" && body.notesRoot.trim() ? body.notesRoot : undefined,
       targetDir: typeof body.targetDir === "string" ? body.targetDir : undefined,
       customMarkdown: typeof body.customMarkdown === "string" ? body.customMarkdown : undefined,
       includeOriginal: body.includeOriginal !== false,
@@ -68,6 +108,9 @@ export async function POST(request: NextRequest) {
       fileName: result.fileName,
       filePath: result.filePath,
       relativePath: result.relativePath,
+      notesRoot: result.notesRoot,
+      displayRoot: result.displayRoot,
+      displayPath: result.displayPath,
     });
   } catch (error) {
     return toErrorResponse(error);

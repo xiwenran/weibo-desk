@@ -40,9 +40,26 @@ describe("Weibo Desk ACP isolation and guardrails", () => {
       blockedPermissionReason({
         toolCallId: "4",
         kind: "execute",
-        title: "cat ~/Obsidian/PersonalWiki/a.md",
+        title: "cat ~/Obsidian/Notes/a.md",
       })
     ).toBeTruthy();
+    const prevNotesDir = process.env.WEIBO_DESK_NOTES_DIR;
+    process.env.WEIBO_DESK_NOTES_DIR = "/tmp/CustomMarkdownVault";
+    try {
+      expect(
+        blockedPermissionReason({
+          toolCallId: "4b",
+          kind: "execute",
+          title: "cat /tmp/CustomMarkdownVault/a.md",
+        })
+      ).toBeTruthy();
+    } finally {
+      if (prevNotesDir === undefined) {
+        delete process.env.WEIBO_DESK_NOTES_DIR;
+      } else {
+        process.env.WEIBO_DESK_NOTES_DIR = prevNotesDir;
+      }
+    }
     expect(
       blockedPermissionReason({
         toolCallId: "5",

@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { BookMarked, Sparkles, X } from "lucide-react";
+import { BookMarked, FolderOpen, Sparkles, X } from "lucide-react";
 import type { ExportDiscussionEntry } from "@/server/feed/types";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { exportDiscussionToInbox, fetchObsidianTargets } from "./api";
+import { exportDiscussionToInbox, fetchObsidianTargets, updateNotesRoot } from "./api";
 
 interface ExportObsidianDialogProps {
   open: boolean;
@@ -15,6 +15,23 @@ interface ExportObsidianDialogProps {
   onClose: () => void;
   onAskAgentSummarize: () => void;
   onExported: (result: { ok: boolean; message: string }) => void;
+}
+
+function pickInitialTargetDir(
+  targets: Array<{ label: string; relativeDir: string }>,
+  lastTargetDir: string
+): { targetDir: string; customDir: string } {
+  if (lastTargetDir) {
+    if (targets.some((item) => item.relativeDir === lastTargetDir)) {
+      return { targetDir: lastTargetDir, customDir: "" };
+    }
+    return { targetDir: "__custom__", customDir: lastTargetDir };
+  }
+  const inboxOption = targets.find((item) => /^(?:收件箱|inbox)$/i.test(item.relativeDir.split("/").pop() ?? ""));
+  if (inboxOption) {
+    return { targetDir: inboxOption.relativeDir, customDir: "" };
+  }
+  return { targetDir: "", customDir: "" };
 }
 
 export function ExportObsidianDialog({
@@ -27,10 +44,15 @@ export function ExportObsidianDialog({
   onExported,
 }: ExportObsidianDialogProps) {
   const [title, setTitle] = useState(defaultTitle);
+  const [notesRoot, setNotesRoot] = useState("");
+  const [displayRoot, setDisplayRoot] = useState("~/Documents/WeiboDeskNotes");
+  const [editingRoot, setEditingRoot] = useState(false);
+  const [rootDraft, setRootDraft] = useState("");
+  const [savingRoot, setSavingRoot] = useState(false);
   const [targets, setTargets] = useState<Array<{ label: string; relativeDir: string }>>([
-    { label: "收件箱（待后续沉淀）", relativeDir: "收件箱" },
+    { label: "笔记库根目录（直接保存）", relativeDir: "" },
   ]);
-  const [targetDir, setTargetDir] = useState("收件箱");
+  const [targetDir, setTargetDir] = useState("");
   const [customDir, setCustomDir] = useState("");
   const [mode, setMode] = useState<"latest_agent" | "full_transcript">("latest_agent");
   const [includeOriginal, setIncludeOriginal] = useState(true);
@@ -55,12 +77,23 @@ export function ExportObsidianDialog({
     if (!open) return;
     setTitle(defaultTitle);
     setError(null);
+    setEditingRoot(false);
     const nextMode = latestAgentReply ? "latest_agent" : "full_transcript";
     setMode(nextMode);
     setMarkdownBody(nextMode === "latest_agent" ? latestAgentReply : fullTranscript);
     void fetchObsidianTargets()
       .then((res) => {
-        if (res.targets.length > 0) setTargets(res.targets);
+        setNotesRoot(res.notesRoot);
+        setDisplayRoot(res.displayRoot);
+        setRootDraft(res.displayRoot);
+        const nextTargets =
+          res.targets.length > 0
+            ? res.targets
+            : [{ label: "笔记库根目录（直接保存）", relativeDir: "" }];
+        setTargets(nextTargets);
+        const picked = pickInitialTargetDir(nextTargets, res.lastTargetDir);
+        setTargetDir(picked.targetDir);
+        setCustomDir(picked.customDir);
       })
       .catch(() => {
         // Keep fallback target list.
@@ -74,6 +107,32 @@ export function ExportObsidianDialog({
     setMarkdownBody(next === "latest_agent" ? latestAgentReply : fullTranscript);
   };
 
+  const handleApplyRoot = async () => {
+    const trimmed = rootDraft.trim();
+    if (!trimmed || savingRoot) return;
+    setSavingRoot(true);
+    setError(null);
+    try {
+      const res = await updateNotesRoot(trimmed);
+      setNotesRoot(res.notesRoot);
+      setDisplayRoot(res.displayRoot);
+      setRootDraft(res.displayRoot);
+      const nextTargets =
+        res.targets.length > 0
+          ? res.targets
+          : [{ label: "笔记库根目录（直接保存）", relativeDir: "" }];
+      setTargets(nextTargets);
+      const picked = pickInitialTargetDir(nextTargets, res.lastTargetDir);
+      setTargetDir(picked.targetDir);
+      setCustomDir(picked.customDir);
+      setEditingRoot(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存笔记库目录失败");
+    } finally {
+      setSavingRoot(false);
+    }
+  };
+
   const handleConfirm = async () => {
     if (saving) return;
     setSaving(true);
@@ -83,12 +142,13 @@ export function ExportObsidianDialog({
       const result = await exportDiscussionToInbox({
         title: title.trim() || defaultTitle,
         postId,
-        targetDir: resolvedTarget || "收件箱",
+        notesRoot: notesRoot || undefined,
+        targetDir: resolvedTarget,
         includeOriginal,
         customMarkdown: markdownBody.trim(),
         entries,
       });
-      onExported({ ok: true, message: `已确认写入 ~/Obsidian/${result.relativePath}` });
+      onExported({ ok: true, message: `已确认写入 ${result.displayPath}` });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "写入失败，请检查目标目录");
@@ -105,14 +165,14 @@ export function ExportObsidianDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="确认写入 Obsidian"
+        aria-label="确认写入笔记库"
         className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-background shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex shrink-0 items-center justify-between bg-card px-5 py-3.5">
           <div className="flex items-center gap-2">
             <BookMarked className="size-4 text-primary" />
-            <h2 className="text-base font-semibold text-foreground">入库预览与确认</h2>
+            <h2 className="text-base font-semibold text-foreground">归档预览与确认</h2>
           </div>
           <button
             type="button"
@@ -126,6 +186,60 @@ export function ExportObsidianDialog({
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
           <div className="rounded-xl bg-card p-4 shadow-[0_1px_3px_rgba(15,23,42,0.035)] space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-secondary-foreground">
+                  <FolderOpen className="size-3.5 text-muted-foreground" />
+                  笔记库根目录（兼容 Obsidian / 本地 Markdown）
+                </span>
+                {!editingRoot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRootDraft(displayRoot);
+                      setEditingRoot(true);
+                    }}
+                    className="text-2xs font-medium text-primary hover:underline"
+                  >
+                    更改目录
+                  </button>
+                )}
+              </div>
+
+              {editingRoot ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={rootDraft}
+                    onChange={(e) => setRootDraft(e.target.value)}
+                    placeholder="~/Obsidian 或 ~/Documents/MyNotes"
+                    className="h-8 flex-1 rounded-lg bg-muted px-2.5 font-mono text-2xs text-foreground outline-none focus:ring-2 focus:ring-primary/35"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingRoot || !rootDraft.trim()}
+                    onClick={() => void handleApplyRoot()}
+                  >
+                    {savingRoot ? <Spinner className="size-3" /> : "应用"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingRoot}
+                    onClick={() => setEditingRoot(false)}
+                  >
+                    取消
+                  </Button>
+                </div>
+              ) : (
+                <div className="truncate rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-2xs text-foreground">
+                  {displayRoot}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
                 <span className="text-2xs font-medium text-secondary-foreground">笔记标题</span>
@@ -138,14 +252,14 @@ export function ExportObsidianDialog({
               </label>
 
               <label className="block space-y-1">
-                <span className="text-2xs font-medium text-secondary-foreground">目标位置（~/Obsidian/）</span>
+                <span className="text-2xs font-medium text-secondary-foreground">目标子目录</span>
                 <select
                   value={targetDir}
                   onChange={(e) => setTargetDir(e.target.value)}
                   className="h-8 w-full rounded-lg bg-muted px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-primary/35"
                 >
                   {targets.map((item) => (
-                    <option key={item.relativeDir} value={item.relativeDir}>
+                    <option key={item.relativeDir || "__root__"} value={item.relativeDir}>
                       {item.label}
                     </option>
                   ))}
@@ -157,13 +271,13 @@ export function ExportObsidianDialog({
             {targetDir === "__custom__" && (
               <label className="block space-y-1">
                 <span className="text-2xs font-medium text-secondary-foreground">
-                  自定义目录（相对 ~/Obsidian/，如 PersonalWiki/项目/我的项目）
+                  自定义子目录（相对 {displayRoot}/，留空则保存到根目录）
                 </span>
                 <input
                   type="text"
                   value={customDir}
                   onChange={(e) => setCustomDir(e.target.value)}
-                  placeholder="PersonalWiki/想法库"
+                  placeholder="Inbox 或 Reading/Weibo"
                   className="h-8 w-full rounded-lg bg-muted px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-primary/35"
                 />
               </label>
@@ -218,7 +332,7 @@ export function ExportObsidianDialog({
                 }}
                 className="inline-flex items-center gap-1 text-2xs font-medium text-primary hover:underline"
               >
-                <Sparkles className="size-3" /> 先让 Agent 按规则重整总结
+                <Sparkles className="size-3" /> 先让 Agent 重整总结
               </button>
             </div>
             <textarea

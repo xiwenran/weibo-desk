@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { Readable } from "node:stream";
 import { AGENT_METHODS, CLIENT_METHODS, client, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import type * as acp from "@agentclientprotocol/sdk";
+import { formatDisplayPath, resolveNotesRoot } from "@/server/feed/obsidian-export";
 import { InvalidParamsError, sanitizeErrorMessage } from "@/server/weibo/errors";
 import type { AcpConfigOption, AgentSessionEvent } from "@/types/agent";
 import type { ResolvedAdapter } from "./adapters";
@@ -305,14 +307,26 @@ function closeListeners(managed: ManagedProcess): void {
 const BLOCKED_TOOL_KINDS = new Set(["edit", "delete", "move"]);
 const BLOCKED_EXECUTE_PATTERNS: readonly RegExp[] = [
   /obsidian/i,
-  /personalwiki/i,
   /(?:^|[\s;|&])(?:rm|rmdir|mv|chmod|chown|git\s+(?:push|reset|clean|checkout)|sudo)\b/i,
   /(?:^|[^0-9])>{1,2}\s*\S/,
 ];
 
+function targetsConfiguredNotesRoot(rawText: string): boolean {
+  const lowered = rawText.toLowerCase();
+  try {
+    const notesRoot = resolveNotesRoot();
+    const displayRoot = formatDisplayPath(notesRoot);
+    const leafName = path.basename(notesRoot);
+    const candidates = [notesRoot, displayRoot, ...(leafName.length >= 4 ? [leafName] : [])];
+    return candidates.some((candidate) => candidate && lowered.includes(candidate.toLowerCase()));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Guardrail for Weibo Desk: reject file-mutation tool requests and execute requests that target
- * Obsidian or destructive shell operations before they reach interactive approval.
+ * the configured notes vault or destructive shell operations before they reach interactive approval.
  */
 export function blockedPermissionReason(toolCall: acp.ToolCallUpdate): string | null {
   if (toolCall.kind && BLOCKED_TOOL_KINDS.has(toolCall.kind)) {
@@ -328,8 +342,11 @@ export function blockedPermissionReason(toolCall: acp.ToolCallUpdate): string | 
           ? JSON.stringify(toolCall.rawInput)
           : "",
     ].join(" ");
-    if (BLOCKED_EXECUTE_PATTERNS.some((pattern) => pattern.test(rawText))) {
-      return "Weibo Desk 侧栏 Agent 禁止执行写入、删除或访问 Obsidian 知识库的命令，已自动拦截";
+    if (
+      BLOCKED_EXECUTE_PATTERNS.some((pattern) => pattern.test(rawText)) ||
+      targetsConfiguredNotesRoot(rawText)
+    ) {
+      return "Weibo Desk 侧栏 Agent 禁止执行写入、删除或访问本地笔记库的命令，已自动拦截";
     }
   }
   return null;

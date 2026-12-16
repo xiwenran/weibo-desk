@@ -261,7 +261,7 @@ export function AgentPanel({
 
   const handleAskAgentSummarize = () => {
     controller.updateDraft(
-      "请把我们刚才的讨论整理成可直接沉淀到 Obsidian 知识库的结构化总结：包含「标题、核心观点、我的思考、可复用角度、建议归属目录（如 收件箱 / PersonalWiki/想法库 / PersonalWiki/来源资料）与标签」，直接输出 Markdown 正文供我预览确认。"
+      "请把我们刚才的讨论整理成可直接沉淀到 Markdown 笔记库的结构化总结：包含「标题、核心观点、我的思考、可复用角度与标签」，直接输出 Markdown 正文供我预览确认。"
     );
     void controller.submitDraft({ postId: activePostId ?? null });
   };
@@ -277,7 +277,7 @@ export function AgentPanel({
               type="button"
               disabled={running}
               onClick={() => setExportDialogOpen(true)}
-              title="预览并确认写入 Obsidian 知识库"
+              title="预览并确认写入本地 Markdown 笔记库（兼容 Obsidian）"
               aria-label="整理入库"
               data-testid="agent-export-obsidian"
               className="mr-1 inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-2xs font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"

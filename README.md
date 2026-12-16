@@ -1,67 +1,72 @@
-<h1 align="center"><img src="src-tauri/icons/128x128.png" width="56" alt=""> Weibo IM</h1>
+<h1 align="center"><img src="src-tauri/icons/128x128.png" width="56" alt=""> Weibo Desk</h1>
 
-<p align="center">在 macOS 和 Windows 上收发微博私信、跟进群聊，也可以让自己的 Agent 帮你读聊天记录。</p>
-<p align="center"><a href="https://github.com/someblue/weibo-im/releases">下载安装包</a> · <a href="#常见问题">常见问题</a> · <a href="CHANGELOG.md">更新日志</a></p>
+<p align="center">基于 <a href="https://github.com/someblue/weibo-im">someblue/weibo-im</a> 二次定制的微博桌面客户端：保留私信与群聊，新增关注博主动态阅读、隔离 ACP AI 讨论与两步确认 Markdown 笔记归档。</p>
+<p align="center"><a href="#致谢与上游声明">致谢</a> · <a href="#相对上游的新增特性">新增特性</a> · <a href="#本地运行与打包">本地运行与打包</a> · <a href="#安全与自用边界">安全边界</a></p>
 
-![微博私信桌面窗口，左侧为会话列表，右侧为虚构的河湾读书会群聊](docs/images/weibo-im-macos.jpg)
+## 致谢与上游声明
 
-## 下载安装
+本项目基于 [@someblue](https://github.com/someblue) 开源的 **[someblue/weibo-im](https://github.com/someblue/weibo-im)**（MIT 许可）进行二次开发，完整保留原仓库的 [LICENSE](LICENSE) 与全部提交历史。
 
-在[最新版下载页](https://github.com/someblue/weibo-im/releases/latest)的「下载安装包」表格中，点击与你的电脑芯片对应的链接。
+非常感谢原作者在官方 WebView 登录、私信与群聊本地同步、以及本机 ACP Agent 接入上的扎实架构设计，让本次面向「阅读关注博主 + AI 深度讨论 + 笔记沉淀」的桌面扩展得以快速落地。
 
-[Windows 启动失败？](docs/windows-startup-feedback.md)
+若你只需要稳定、带官方预编译安装包与自动更新的微博私信/群聊桌面端，请优先使用上游原版 [someblue/weibo-im](https://github.com/someblue/weibo-im)。
 
-| 你的电脑 | 下载文件 | 如何安装 |
-| --- | --- | --- |
-| Mac · Apple 芯片（M 系列） | `Weibo-IM-macOS-arm64.dmg` | 打开 DMG，把 Weibo IM 拖入「应用程序」 |
-| Mac · Intel | `Weibo-IM-macOS-x86_64.dmg` | 同上，两种 Mac 均需 macOS 14 或更高版本 |
-| Windows · Intel 或 AMD 64 位处理器 | `Weibo-IM-Windows-x64.exe` | 双击安装，按向导完成 |
-| Windows · ARM 处理器（如骁龙） | `Weibo-IM-Windows-arm64.exe` | 同上 |
+## 相对上游的新增特性
 
-第一次启动后，点击「登录微博」，在微博登录窗口扫码或登录。Weibo IM 是第三方客户端，微博登录状态过期时需要重新登录。
+### 1. 关注博主动态流与评论区
+- **定向关注**：支持粘贴微博主页链接（如 `https://www.weibo.com/u/<uid>`）或直接输入 UID 添加想跟进的博主，本机 SQLite 缓存动态记录。
+- **低频手动刷新**：不挂高频后台爬虫，按需手动刷新与向下分页续拉，贴近日常人工浏览节奏。
+- **完整阅读体验**：支持主微博与转发原博长文展开、热门评论及楼中楼展开；点击微博短链或原博链接在软件内独立只读窗口打开，不跳外部浏览器。
 
-## 用它做什么
+### 2. 隔离 ACP 讨论与防提示词注入
+- **复用本机 Agent 订阅**：沿用原版 ACP 协议，可调用本机已安装的 `Google Antigravity`、`Claude Code`、`Codex` 等 CLI。
+- **隔离运行目录**：对 `Google Antigravity` 默认传入 `--app-data-dir weibo-desk --include-default-customizations=false --sandbox`，复用登录态但不写入日常 CLI 会话历史。
+- **只读与防注入防线**：点击单条微博「带入讨论」时，仅向服务端传递只读 `postId` 指针并由随包只读 CLI `weibo-im feed` 读取正文与评论；权限网关自动拦截 `edit`/`delete`/`move` 及针对本地笔记库或破坏性 Shell 命令的请求。
 
-### 接着上次读到的地方聊
+### 3. 两步确认 Markdown / Obsidian 归档
+- 侧栏产生 Agent 回复后，可打开「归档预览与确认」弹窗，自由切换「最新整理结论 / 完整讨论记录」、勾选是否附带原微博摘录与链接，并直接编辑正文。
+- **通用笔记库支持**：弹窗内可随时配置任意本地 Markdown 目录（兼容 Obsidian、Logseq 或普通文件夹；也支持环境变量 `WEIBO_DESK_NOTES_DIR` 覆盖）。未配置时若本机存在 `~/Obsidian` 会自动选用，否则默认 `~/Documents/WeiboDeskNotes`。
+- **动态目录扫描**：自动读取所选根目录下的前两级可见子目录并记住上次保存位置，点击「确认写入」后才以临时文件 + `fsync` + `rename` 原子落盘，绝不覆写已有文件。
 
-从未读分界继续看，拖入图片或文件即可发送。把指针移到消息上可以引用回复，点击引用会跳回并高亮原消息。即使两条消息文字相同也能准确定位。群聊还支持点赞、取消点赞和查看点赞数。
+### 4. 界面与 macOS 桌面体验
+- 三色轻量布局、可折叠左侧栏、仅在 56px 顶栏接缝处响应分栏拖拽（避免滑动正文时误触发调宽）。
+- macOS 原生 `Overlay` 一体顶栏、定制 `Weibo Desk` 菜单栏与应用图标，并清空了上游自动更新源以防误覆盖自编译版本。
 
-### 只收关心的群提醒
+## 本地运行与打包
 
-群里太热闹时，可以静音普通消息，只让指定成员、关键词或 @我的消息触发桌面提醒。关掉主窗口后，客户端仍可在后台接收消息。[群通知设置说明](docs/group-notifications.md)
+> 当前仓库不提供预编译公证安装包，欢迎直接从源码运行或本机自行打包。
 
-### 查到原话，也看得到上下文
+### 环境要求
+- Node.js `>= 22.5`（打包桌面端时需**静态链接** Node，即 `node -p "process.config.variables.node_shared"` 输出 `false`；如使用 Homebrew 动态链接版，请改用 nvm 或官方安装包版 Node）
+- Rust 工具链（用于构建 Tauri 2 桌面壳）
 
-搜索本机已保存的聊天记录，点击结果回到原消息。点开聊天图片可连续翻看、复制或保存原图，视频可以直接在会话里播放。
-
-### 让自己的 Agent 读群聊
-
-在群里点「问 Agent」，试试问「今天讨论了哪几本书？分别是谁推荐的？」。点回答里的消息引用，就能核对原话。输入 `$` 可以把其他会话加入本次提问。
-
-侧栏可通过 ACP 连接本机 Agent，已安装的 Claude Code 和 Codex 可使用随包适配器。也可以点「用自己的 Agent」复制指令，交给同一台电脑上的 Agent 执行。聊天历史按微博账号保存在本机。使用在线模型时，所选 Agent 可能会将相关消息发送给模型服务商。
-
-## 常见问题
-
-**如何确认电脑芯片？** Mac 点苹果菜单 →「关于本机」，查看「芯片」或「处理器」。Windows 打开「设置 → 系统 → 系统信息」，查看「系统类型」。
-
-**macOS 提示无法验证开发者，如何打开？** v0.3.0 采用本机签名，未经 Apple 公证。确认文件来自本仓库并核对下方 SHA-256 后，从「应用程序」尝试打开一次，再到「系统设置 → 隐私与安全性」找到 Weibo IM，点「仍要打开」并确认。如果系统明确提示检测到恶意软件或校验值不符，请停止安装。[Apple 操作说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
-
-**Windows 提示「Windows 已保护你的电脑」怎么办？** v0.3.0 的 EXE 没有发布者代码签名。先核对文件名和 SHA-256。若仅提示应用信誉未知，确认信任来源后，可在 SmartScreen 窗口点「更多信息 → 仍要运行」。受组织策略管理的电脑请联系管理员。
-
-**如何校验下载文件？** 在同一版本的 Assets 下载 `SHA256SUMS`，在下载目录执行对应命令，把输出与清单中同名文件的值逐位比较。将示例文件名替换为你下载的版本。
-
-```sh
-# macOS
-shasum -a 256 Weibo-IM-macOS-arm64.dmg
+### 开发模式
+```bash
+npm install
+npm run dev
 ```
 
-```powershell
-# Windows PowerShell
-Get-FileHash .\Weibo-IM-Windows-x64.exe -Algorithm SHA256
+### 运行核心测试
+```bash
+./node_modules/.bin/tsc --noEmit
+./node_modules/.bin/vitest run tests/acp/ tests/feed/ tests/cli/
 ```
 
-**下载显示 404，或应用内无法检查更新？** 从浏览器打开[最新版下载页](https://github.com/someblue/weibo-im/releases/latest)，使用该版本说明中的链接手动下载。安装包可直接下载，无需登录 GitHub。
+### 打包 macOS 桌面应用
+```bash
+# 如本机默认是 Homebrew Node，请先切换到静态链接版 Node
+node -p "process.config.variables.node_shared"   # 需为 false
+node scripts/build-desktop.mjs
+```
+
+打包产物位于 `src-tauri/target/release/bundle/macos/Weibo Desk.app`（ad-hoc 本机签名）。
+
+## 安全与自用边界
+
+- **本地优先**：微博登录 Cookie、聊天与博主动态缓存、笔记归档配置均仅保存在本机应用数据目录，不经过任何第三方中转服务器。
+- **合理使用**：本项目面向个人低频阅读与学习讨论，请遵守平台服务条款，勿将其改作高频批量抓取或自动化营销工具。
+- **使用在线模型须知**：在侧栏向 AI Agent 提问时，你主动带入讨论的微博与对话内容会经由你所选的本机 CLI 发送至对应模型服务商。
 
 ## 许可证
 
-Weibo IM 采用 [MIT 许可证](LICENSE)。
+本项目沿用上游 [MIT 许可证](LICENSE)（原始版权归 `someblue` 所有，二次扩展部分同样以 MIT 许可开放）。

@@ -89,18 +89,40 @@ export async function fetchPostComments(
   return { totalNumber: data.totalNumber ?? data.comments.length, comments: data.comments ?? [] };
 }
 
-export async function fetchObsidianTargets(): Promise<{ targets: Array<{ label: string; relativeDir: string }> }> {
+export interface NotesTargetsResponse {
+  notesRoot: string;
+  displayRoot: string;
+  lastTargetDir: string;
+  targets: Array<{ label: string; relativeDir: string }>;
+}
+
+export async function fetchObsidianTargets(): Promise<NotesTargetsResponse> {
   return requestJson("/api/feed/export-obsidian");
+}
+
+export async function updateNotesRoot(notesRoot: string): Promise<NotesTargetsResponse> {
+  return requestJson("/api/feed/export-obsidian", {
+    method: "PATCH",
+    body: JSON.stringify({ notesRoot }),
+  });
 }
 
 export async function exportDiscussionToInbox(payload: {
   title: string;
   postId?: string | null;
+  notesRoot?: string;
   targetDir?: string;
   includeOriginal?: boolean;
   customMarkdown?: string;
   entries: ExportDiscussionEntry[];
-}): Promise<{ fileName: string; filePath: string; relativePath: string }> {
+}): Promise<{
+  fileName: string;
+  filePath: string;
+  relativePath: string;
+  notesRoot: string;
+  displayRoot: string;
+  displayPath: string;
+}> {
   return requestJson("/api/feed/export-obsidian", {
     method: "POST",
     body: JSON.stringify(payload),

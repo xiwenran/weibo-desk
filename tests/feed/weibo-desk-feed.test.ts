@@ -12,7 +12,12 @@ import {
   upsertBloggerPosts,
   upsertFollowedBlogger,
 } from "@/server/feed/store";
-import { exportDiscussionToObsidianInbox } from "@/server/feed/obsidian-export";
+import {
+  exportDiscussionToObsidianInbox,
+  listObsidianTargetDirs,
+  loadNotesExportSettings,
+  saveNotesExportSettings,
+} from "@/server/feed/obsidian-export";
 import { composePrompt } from "@/server/acp/context";
 
 describe("Weibo Desk feed parsing, storage and Obsidian inbox export", () => {
@@ -119,28 +124,46 @@ describe("Weibo Desk feed parsing, storage and Obsidian inbox export", () => {
     }
   });
 
-  it("blocks path traversal on targetDir and injects read-only post pointer in composePrompt", () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "weibo-desk-obs-"));
+  it("dynamically scans folders, remembers last target, blocks path traversal, and injects read-only post pointer", () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "weibo-desk-vault-"));
+    const tmpRoot = path.join(tmpBase, "MyNotes");
+    const settingsFile = path.join(tmpBase, "export-settings.json");
+    fs.mkdirSync(path.join(tmpRoot, "Inbox"), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, "Reading", "Weibo"), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, ".obsidian"), { recursive: true });
     try {
+      const savedSettings = saveNotesExportSettings({ notesRoot: tmpRoot }, settingsFile);
+      expect(savedSettings.notesRoot).toBe(path.resolve(tmpRoot));
+
+      const scanned = listObsidianTargetDirs(undefined, settingsFile);
+      expect(scanned[0]).toEqual({ label: "笔记库根目录（直接保存）", relativeDir: "" });
+      expect(scanned.map((item) => item.relativeDir)).toContain("Inbox");
+      expect(scanned.map((item) => item.relativeDir)).toContain("Reading/Weibo");
+      expect(scanned.some((item) => item.relativeDir.includes(".obsidian"))).toBe(false);
+
       expect(() =>
         exportDiscussionToObsidianInbox({
           title: "bad",
           obsidianRoot: tmpRoot,
+          settingsFile,
           targetDir: "../escape",
           entries: [{ role: "agent", text: "summary" }],
         })
       ).toThrow();
+
       const ok = exportDiscussionToObsidianInbox({
         title: "AI观点总结",
         obsidianRoot: tmpRoot,
-        targetDir: "PersonalWiki/想法库",
+        settingsFile,
+        targetDir: "Reading/Weibo",
         customMarkdown: "这是用户确认后的总结正文",
         entries: [],
       });
-      expect(ok.relativePath.startsWith("PersonalWiki/想法库/")).toBe(true);
+      expect(ok.relativePath.startsWith("Reading/Weibo/")).toBe(true);
       expect(fs.readFileSync(ok.filePath, "utf8")).toContain("这是用户确认后的总结正文");
+      expect(loadNotesExportSettings(undefined, settingsFile).lastTargetDir).toBe("Reading/Weibo");
     } finally {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      fs.rmSync(tmpBase, { recursive: true, force: true });
     }
 
     const composed = composePrompt("帮我拆解这条微博", [], "5376722112352483");

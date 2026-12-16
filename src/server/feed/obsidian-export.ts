@@ -2,73 +2,248 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { resolveDataDirectory } from "@/server/acp/env";
 import { InvalidParamsError } from "@/server/weibo/errors";
 import type { BloggerPost, ExportDiscussionEntry } from "./types";
 
-const DEFAULT_TARGET_REL = "收件箱";
+const SETTINGS_FILE_NAME = "export-settings.json";
+const MAX_SCAN_DIRS = 40;
+const SKIPPED_DIR_NAMES = new Set([
+  "node_modules",
+  "attachments",
+  "assets",
+  "media",
+  "images",
+  "templates",
+]);
 
 export interface ObsidianTargetOption {
   label: string;
   relativeDir: string;
 }
 
-export function resolveObsidianRoot(overrideRoot?: string): string {
-  if (overrideRoot && overrideRoot.trim().length > 0) {
-    return path.resolve(overrideRoot);
+export interface NotesExportSettings {
+  notesRoot: string;
+  lastTargetDir: string;
+}
+
+function defaultSettingsFilePath(): string {
+  return path.join(resolveDataDirectory(), SETTINGS_FILE_NAME);
+}
+
+export function expandUserPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return path.join(os.homedir(), trimmed.slice(2));
   }
-  return path.join(os.homedir(), "Obsidian");
+  return trimmed;
+}
+
+export function formatDisplayPath(absPath: string): string {
+  const resolved = path.resolve(absPath);
+  const home = path.resolve(os.homedir());
+  if (resolved === home) return "~";
+  if (resolved.startsWith(home + path.sep)) {
+    return `~/${resolved.slice(home.length + 1).replace(/\\/g, "/")}`;
+  }
+  return resolved;
+}
+
+function validateNotesRoot(rawPath: string): string {
+  const expanded = expandUserPath(rawPath);
+  if (!expanded || expanded.includes("\0")) {
+    throw new InvalidParamsError("笔记库根目录不能为空且不得包含非法字符。");
+  }
+  const abs = path.resolve(expanded);
+  const root = path.parse(abs).root;
+  const home = path.resolve(os.homedir());
+  if (abs === root || abs === home) {
+    throw new InvalidParamsError("请选择具体的笔记库子目录（不能直接设为系统根目录或用户主目录）。");
+  }
+  return abs;
+}
+
+function defaultAutoNotesRoot(): string {
+  const obsidianDir = path.join(os.homedir(), "Obsidian");
+  if (fs.existsSync(obsidianDir)) {
+    return obsidianDir;
+  }
+  return path.join(os.homedir(), "Documents", "WeiboDeskNotes");
+}
+
+function readPersistedSettings(settingsFile?: string): Partial<NotesExportSettings> {
+  const filePath = settingsFile ?? defaultSettingsFilePath();
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<NotesExportSettings> = {};
+    if (typeof parsed.notesRoot === "string" && parsed.notesRoot.trim().length > 0) {
+      out.notesRoot = parsed.notesRoot.trim();
+    }
+    if (typeof parsed.lastTargetDir === "string") {
+      out.lastTargetDir = parsed.lastTargetDir.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedSettings(settings: NotesExportSettings, settingsFile?: string): void {
+  const filePath = settingsFile ?? defaultSettingsFilePath();
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const suffix = randomBytes(2).toString("hex");
+  const tempPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${suffix}`);
+  const fd = fs.openSync(tempPath, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(settings, null, 2) + "\n", "utf8");
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tempPath, filePath);
+}
+
+export function loadNotesExportSettings(
+  overrideRoot?: string,
+  settingsFile?: string
+): NotesExportSettings {
+  const persisted = readPersistedSettings(settingsFile);
+  let notesRoot: string;
+  if (overrideRoot && overrideRoot.trim().length > 0) {
+    notesRoot = validateNotesRoot(overrideRoot);
+  } else if (process.env.WEIBO_DESK_NOTES_DIR?.trim()) {
+    notesRoot = validateNotesRoot(process.env.WEIBO_DESK_NOTES_DIR);
+  } else if (persisted.notesRoot) {
+    try {
+      notesRoot = validateNotesRoot(persisted.notesRoot);
+    } catch {
+      notesRoot = defaultAutoNotesRoot();
+    }
+  } else {
+    notesRoot = defaultAutoNotesRoot();
+  }
+
+  let lastTargetDir = "";
+  if (typeof persisted.lastTargetDir === "string" && persisted.lastTargetDir.length > 0) {
+    try {
+      lastTargetDir = resolveSafeTargetDir(notesRoot, persisted.lastTargetDir).relativeDir;
+    } catch {
+      lastTargetDir = "";
+    }
+  }
+
+  return { notesRoot, lastTargetDir };
+}
+
+export function saveNotesExportSettings(
+  patch: { notesRoot?: string; lastTargetDir?: string },
+  settingsFile?: string
+): NotesExportSettings {
+  const current = loadNotesExportSettings(undefined, settingsFile);
+  const nextRoot =
+    patch.notesRoot !== undefined ? validateNotesRoot(patch.notesRoot) : current.notesRoot;
+  let nextLastDir = current.lastTargetDir;
+  if (patch.lastTargetDir !== undefined) {
+    nextLastDir = resolveSafeTargetDir(nextRoot, patch.lastTargetDir).relativeDir;
+  } else if (nextRoot !== current.notesRoot) {
+    nextLastDir = "";
+  }
+  const next: NotesExportSettings = { notesRoot: nextRoot, lastTargetDir: nextLastDir };
+  writePersistedSettings(next, settingsFile);
+  return next;
+}
+
+export function resolveNotesRoot(overrideRoot?: string, settingsFile?: string): string {
+  return loadNotesExportSettings(overrideRoot, settingsFile).notesRoot;
+}
+
+/** Alias kept for backwards compatibility with existing callers/tests. */
+export const resolveObsidianRoot = resolveNotesRoot;
+
+function isInboxDirName(relativeDir: string): boolean {
+  const leaf = relativeDir.split("/").pop() ?? "";
+  return /^(?:收件箱|inbox)$/i.test(leaf);
 }
 
 /**
- * Lists safe existing folders under ~/Obsidian so the confirmation dialog can pick
- * inbox, idea bank, source materials, or a specific project folder.
+ * Dynamically scans up to two levels of visible folders under the configured notes root
+ * without hardcoding any user-specific vault layout.
  */
-export function listObsidianTargetDirs(overrideRoot?: string): ObsidianTargetOption[] {
-  const root = resolveObsidianRoot(overrideRoot);
-  const candidates: ObsidianTargetOption[] = [
-    { label: "收件箱（待后续沉淀）", relativeDir: "收件箱" },
-    { label: "PersonalWiki / 想法库", relativeDir: "PersonalWiki/想法库" },
-    { label: "PersonalWiki / 来源资料", relativeDir: "PersonalWiki/来源资料" },
-    { label: "PersonalWiki / 公众号草稿", relativeDir: "PersonalWiki/公众号草稿" },
-    { label: "PersonalWiki / 分享", relativeDir: "PersonalWiki/分享" },
+export function listObsidianTargetDirs(
+  overrideRoot?: string,
+  settingsFile?: string
+): ObsidianTargetOption[] {
+  const root = resolveNotesRoot(overrideRoot, settingsFile);
+  const results: ObsidianTargetOption[] = [
+    { label: "笔记库根目录（直接保存）", relativeDir: "" },
   ];
-  const results: ObsidianTargetOption[] = [];
-  const seen = new Set<string>();
-
-  for (const item of candidates) {
-    const abs = path.join(root, item.relativeDir);
-    if (item.relativeDir === DEFAULT_TARGET_REL || fs.existsSync(abs)) {
-      results.push(item);
-      seen.add(item.relativeDir);
-    }
+  if (!fs.existsSync(root)) {
+    return results;
   }
 
-  // Also surface concrete project sub-folders under PersonalWiki/项目 if present.
-  const projectsDir = path.join(root, "PersonalWiki", "项目");
-  if (fs.existsSync(projectsDir)) {
+  const scanned: ObsidianTargetOption[] = [];
+  const readVisibleSubdirs = (dir: string): string[] => {
     try {
-      const entries = fs.readdirSync(projectsDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
-        const rel = path.posix.join("PersonalWiki/项目", entry.name);
-        if (!seen.has(rel)) {
-          results.push({ label: `项目 / ${entry.name}`, relativeDir: rel });
-          seen.add(rel);
-        }
-        if (results.length >= 24) break;
-      }
+      return fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => {
+          if (!entry.isDirectory()) return false;
+          if (entry.name.startsWith(".") || entry.name.startsWith("_")) return false;
+          if (SKIPPED_DIR_NAMES.has(entry.name.toLowerCase())) return false;
+          return true;
+        })
+        .map((entry) => entry.name)
+        .sort((a, b) => a.localeCompare(b, "zh-CN"));
     } catch {
-      // Ignore unreadable directories.
+      return [];
+    }
+  };
+
+  const level1 = readVisibleSubdirs(root);
+  for (const dir1 of level1) {
+    if (scanned.length >= MAX_SCAN_DIRS) break;
+    scanned.push({ label: dir1, relativeDir: dir1 });
+
+    const level2 = readVisibleSubdirs(path.join(root, dir1));
+    for (const dir2 of level2) {
+      if (scanned.length >= MAX_SCAN_DIRS) break;
+      const rel = path.posix.join(dir1, dir2);
+      scanned.push({ label: `${dir1} / ${dir2}`, relativeDir: rel });
     }
   }
 
-  return results;
+  // Float conventional Inbox / 收件箱 folders to the top of the scanned list if present.
+  scanned.sort((a, b) => {
+    const aInbox = isInboxDirName(a.relativeDir) ? 0 : 1;
+    const bInbox = isInboxDirName(b.relativeDir) ? 0 : 1;
+    if (aInbox !== bInbox) return aInbox - bInbox;
+    return a.relativeDir.localeCompare(b.relativeDir, "zh-CN");
+  });
+
+  return [...results, ...scanned];
 }
 
-function resolveSafeTargetDir(obsidianRoot: string, rawTargetDir?: string): { absDir: string; relativeDir: string } {
-  const relRaw = (rawTargetDir ?? DEFAULT_TARGET_REL).trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  const relativeDir = relRaw || DEFAULT_TARGET_REL;
-  const segments = relativeDir.split("/");
+export function resolveSafeTargetDir(
+  notesRoot: string,
+  rawTargetDir?: string
+): { absDir: string; relativeDir: string } {
+  const absRoot = path.resolve(notesRoot);
+  const relRaw = (rawTargetDir ?? "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+  if (!relRaw || relRaw === ".") {
+    return { absDir: absRoot, relativeDir: "" };
+  }
+
+  const segments = relRaw.split("/");
   if (
     segments.some(
       (seg) =>
@@ -81,12 +256,12 @@ function resolveSafeTargetDir(obsidianRoot: string, rawTargetDir?: string): { ab
   ) {
     throw new InvalidParamsError("目标目录路径不合法（禁止包含 .. 或隐藏目录）。");
   }
-  const absRoot = path.resolve(obsidianRoot);
-  const absDir = path.resolve(absRoot, relativeDir);
+
+  const absDir = path.resolve(absRoot, relRaw);
   if (absDir !== absRoot && !absDir.startsWith(absRoot + path.sep)) {
-    throw new InvalidParamsError("目标目录必须位于 ~/Obsidian/ 内。");
+    throw new InvalidParamsError("目标目录必须位于已配置的笔记库根目录内。");
   }
-  return { absDir, relativeDir };
+  return { absDir, relativeDir: relRaw };
 }
 
 function sanitizeFilenameSegment(raw: string): string {
@@ -119,15 +294,17 @@ export interface ExportDiscussionInput {
   title: string;
   entries: ExportDiscussionEntry[];
   post?: BloggerPost | null;
-  /** Relative folder under ~/Obsidian (defaults to "收件箱"). */
+  /** Relative folder under the configured notes root ("" writes directly into notes root). */
   targetDir?: string;
   /** Optional custom Markdown body edited/confirmed by the user in the preview dialog. */
   customMarkdown?: string;
   /** Whether to append the original Weibo excerpt block when customMarkdown is not overriding it. */
   includeOriginal?: boolean;
-  /** Test-only override for ~/Obsidian root directory. */
+  /** Optional override for notes root directory (also used by tests). */
   obsidianRoot?: string;
-  /** Legacy test-only override for writing directly into a single temp inbox directory. */
+  /** Test-only override for export-settings.json path. */
+  settingsFile?: string;
+  /** Legacy test-only override for writing directly into a single temp directory. */
   inboxDir?: string;
   now?: Date;
 }
@@ -136,13 +313,18 @@ export interface ExportDiscussionResult {
   fileName: string;
   filePath: string;
   relativePath: string;
+  notesRoot: string;
+  displayRoot: string;
+  displayPath: string;
 }
 
 /**
- * Deterministic, explicitly user-confirmed write into ~/Obsidian/<targetDir>/.
+ * Deterministic, explicitly user-confirmed write into <notesRoot>/<targetDir>/.
  * Uses temp file + fsync + rename and never overwrites an existing file.
  */
-export function exportDiscussionToObsidianInbox(input: ExportDiscussionInput): ExportDiscussionResult {
+export function exportDiscussionToObsidianInbox(
+  input: ExportDiscussionInput
+): ExportDiscussionResult {
   const validEntries = input.entries
     .map((entry) => ({ role: entry.role, text: entry.text.trim() }))
     .filter((entry) => entry.text.length > 0);
@@ -152,15 +334,20 @@ export function exportDiscussionToObsidianInbox(input: ExportDiscussionInput): E
     throw new InvalidParamsError("当前没有可导出的讨论内容或微博原文。");
   }
 
+  let notesRoot: string;
   let absDir: string;
   let relativeDir: string;
+  let shouldRememberSelection = false;
   if (input.inboxDir && input.inboxDir.trim().length > 0) {
-    absDir = path.resolve(input.inboxDir);
-    relativeDir = DEFAULT_TARGET_REL;
+    notesRoot = path.resolve(input.inboxDir);
+    absDir = notesRoot;
+    relativeDir = "";
   } else {
-    const resolved = resolveSafeTargetDir(resolveObsidianRoot(input.obsidianRoot), input.targetDir);
+    notesRoot = resolveNotesRoot(input.obsidianRoot, input.settingsFile);
+    const resolved = resolveSafeTargetDir(notesRoot, input.targetDir);
     absDir = resolved.absDir;
     relativeDir = resolved.relativeDir;
+    shouldRememberSelection = !input.obsidianRoot || Boolean(input.settingsFile);
   }
 
   if (!fs.existsSync(absDir)) {
@@ -184,13 +371,14 @@ export function exportDiscussionToObsidianInbox(input: ExportDiscussionInput): E
     throw new InvalidParamsError("目标文件已存在，请重试。");
   }
 
+  const isInbox = relativeDir === "" || isInboxDirName(relativeDir);
   const lines: string[] = [
     "---",
     `title: ${quoteYaml(baseTitle)}`,
     `date: ${dateYmd}`,
     `created_at: ${quoteYaml(formatDateTime(now))}`,
     `source: weibo-desk`,
-    `status: ${relativeDir === DEFAULT_TARGET_REL ? "inbox-draft" : "draft"}`,
+    `status: ${isInbox ? "inbox-draft" : "draft"}`,
   ];
   if (input.post) {
     lines.push(`blogger: ${quoteYaml(input.post.authorName)}`);
@@ -241,9 +429,22 @@ export function exportDiscussionToObsidianInbox(input: ExportDiscussionInput): E
   }
   fs.renameSync(tempPath, targetPath);
 
+  if (shouldRememberSelection) {
+    try {
+      saveNotesExportSettings({ notesRoot, lastTargetDir: relativeDir }, input.settingsFile);
+    } catch {
+      // Saving preference should never fail an already completed note write.
+    }
+  }
+
+  const relativePath = relativeDir ? `${relativeDir}/${fileName}` : fileName;
+  const displayRoot = formatDisplayPath(notesRoot);
   return {
     fileName,
     filePath: targetPath,
-    relativePath: `${relativeDir}/${fileName}`,
+    relativePath,
+    notesRoot,
+    displayRoot,
+    displayPath: formatDisplayPath(targetPath),
   };
 }
