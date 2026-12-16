@@ -109,6 +109,8 @@ export interface PromptRequest {
   text: string;
   /** Omit to reuse the session binding. Null explicitly clears it. */
   conversationKey?: ConversationKey | null;
+  /** Optional Weibo blogger post id injected server-side as a read-only CLI pointer. */
+  postId?: string | null;
 }
 
 export interface PromptResponse {

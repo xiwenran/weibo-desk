@@ -79,6 +79,13 @@ export function parsePromptBody(body: Record<string, unknown>): PromptRequest {
   if (body.text.length > MAX_PROMPT_LENGTH) {
     throw new InvalidParamsError(`text must be at most ${MAX_PROMPT_LENGTH} characters`);
   }
+  let postId: string | null | undefined;
+  if (body.postId !== undefined && body.postId !== null && body.postId !== "") {
+    if (typeof body.postId !== "string" || !/^[A-Za-z0-9]{4,32}$/.test(body.postId.trim())) {
+      throw new InvalidParamsError("postId must be a valid Weibo post id");
+    }
+    postId = body.postId.trim();
+  }
   if (body.conversationKeys !== undefined) {
     if (!Array.isArray(body.conversationKeys)) throw new InvalidParamsError("conversationKeys must be an array");
     const keys = body.conversationKeys.map((value: unknown) => {
@@ -86,12 +93,12 @@ export function parsePromptBody(body: Record<string, unknown>): PromptRequest {
       if (!key) throw new InvalidParamsError("A conversation reference requires a key");
       return key;
     });
-    return { text: body.text, conversationKeys: [...new Set(keys)] };
+    return { text: body.text, conversationKeys: [...new Set(keys)], ...(postId ? { postId } : {}) };
   }
   const conversationKey = body.conversationKey === undefined
     ? undefined
     : parseConversationKeyParam(body.conversationKey);
-  return { text: body.text, conversationKey };
+  return { text: body.text, conversationKey, ...(postId ? { postId } : {}) };
 }
 
 export function parsePermissionBody(body: Record<string, unknown>): ResolveAgentPermissionRequest {

@@ -198,7 +198,7 @@ export function MessageComposer({ ref, accountId, conversationKey, onSend }: Mes
   const shortcut = enterMode === "send" ? "Enter 发送，Shift+Enter 换行" : "Enter 换行，⌘/Ctrl+Enter 发送";
   return (
     <form key={conversationKey} onSubmit={submit} aria-label="撰写消息"
-      className="shrink-0 border-t border-border bg-background px-3 py-2 sm:px-4"
+      className="shrink-0 bg-background px-5 pt-1 pb-4 sm:px-8"
       onDragOver={handleDragOver}
       onDragLeave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
@@ -211,7 +211,7 @@ export function MessageComposer({ ref, accountId, conversationKey, onSend }: Mes
         attach(event.dataTransfer.files);
       }}
     >
-      <div className="rounded-xl border border-input bg-background focus-within:border-ring/65 [[data-dragging=true]_&]:border-primary [[data-dragging=true]_&]:bg-accent">
+      <div className="mx-auto w-full max-w-4xl rounded-2xl bg-card p-1 shadow-[0_2px_10px_rgba(15,23,42,0.055)] ring-1 ring-black/[0.04] focus-within:ring-2 focus-within:ring-primary/35 [[data-dragging=true]_&]:ring-2 [[data-dragging=true]_&]:ring-primary [[data-dragging=true]_&]:bg-accent">
         {draft.quote && <div className="mx-2 mt-2 flex items-center gap-2 rounded-md border-l-2 border-primary/60 bg-muted px-2 py-1 text-xs">
           <DraftQuotePreview quote={draft.quote} />
           <Button type="button" variant="ghost" size="icon-xs" aria-label="取消引用" disabled={draft.sending}

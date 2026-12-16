@@ -18,8 +18,8 @@ describe("weibo-im dispatch", () => {
     }
   });
 
-  it("exposes exactly the six commands frozen by the ADR", () => {
-    expect(COMMAND_NAMES).toEqual(["whoami", "contacts", "messages", "search", "watch", "image"]);
+  it("exposes the six ADR commands plus feed", () => {
+    expect(COMMAND_NAMES).toEqual(["whoami", "contacts", "messages", "search", "watch", "image", "feed"]);
   });
 
   it("prints the root help on --help, -h and help", async () => {

@@ -295,7 +295,11 @@ export async function promptSession(id: string, input: PromptRequest): Promise<{
     input.conversationKeys !== undefined ? input.conversationKeys[0] ?? null :
       input.conversationKey === undefined ? record.conversationKey : input.conversationKey;
   const inject = effectiveKey !== record.conversationKey || (record.promptCount === 0 && effectiveKey !== null);
-  const text = composePrompt(input.text, input.conversationKeys ?? (inject ? effectiveKey : undefined));
+  const text = composePrompt(
+    input.text,
+    input.conversationKeys ?? (inject ? effectiveKey : undefined),
+    input.postId ?? null
+  );
   const turnId = randomUUID();
 
   beginTurn(managed, turnId);

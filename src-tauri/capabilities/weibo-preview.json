@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "weibo-preview",
+  "description": "Allows the main loopback window to open an isolated in-app preview WebView window for Weibo links without jumping to an external browser. The preview window itself has zero Tauri capabilities.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:43183",
+      "http://localhost:3000",
+      "http://localhost:3108"
+    ]
+  },
+  "permissions": [
+    "allow-open-weibo-preview",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize"
+  ]
+}

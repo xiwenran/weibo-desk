@@ -30,9 +30,9 @@ export function AgentSettingsDialog({ agents, onChanged }: AgentSettingsDialogPr
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button type="button" variant="ghost" size={agents.length ? "icon-xs" : "xs"} />}
+      <DialogTrigger render={<Button type="button" variant="ghost" size="icon-xs" />}
         aria-label="Agent 设置" title="Agent 设置" data-testid="agent-settings">
-        <Settings className="size-3.5" />{agents.length === 0 && "连接 Agent"}
+        <Settings className="size-3.5" />
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>

@@ -82,7 +82,11 @@ describe("local ACP Agent discovery", () => {
     const agy = executable(path.join(root, ".local/bin"), "agy");
     expect(discoverLocalAgents({ searchPath: "", homeDirectory: root, platform: "darwin",
       applicationDirectories: [], macSystemDirectories: [] })).toMatchObject([
-      { command: agy, args: ["acp"] }, { command: grok, args: ["agent", "stdio"] },
+      {
+        command: agy,
+        args: ["acp", "--app-data-dir", "weibo-desk", "--include-default-customizations=false", "--sandbox"],
+      },
+      { command: grok, args: ["agent", "stdio"] },
     ]);
   });
 

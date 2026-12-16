@@ -190,6 +190,39 @@ const MIGRATIONS: Migration[] = [
     slot integer not null, identity text not null, reason text,
     primary key(account_id,conversation_key,message_id,slot)
   );`,
+  `create table if not exists followed_bloggers (
+    account_id       text not null,
+    uid              text not null,
+    screen_name      text not null,
+    avatar_url       text not null default '',
+    description      text not null default '',
+    followers_count  integer not null default 0,
+    added_at         integer not null,
+    last_fetched_at  integer,
+    primary key(account_id, uid)
+  );
+  create table if not exists blogger_posts (
+    account_id       text not null,
+    uid              text not null,
+    post_id          text not null,
+    mblogid          text not null,
+    created_at_ts    integer not null,
+    created_at_text  text not null default '',
+    text_raw         text not null,
+    long_text        text,
+    is_long_text     integer not null default 0,
+    pic_urls_json    text not null default '[]',
+    retweet_json     text,
+    source_url       text not null,
+    reposts_count    integer not null default 0,
+    comments_count   integer not null default 0,
+    attitudes_count  integer not null default 0,
+    raw_json         text not null,
+    fetched_at       integer not null,
+    primary key(account_id, post_id)
+  );
+  create index if not exists blogger_posts_by_uid_time
+    on blogger_posts (account_id, uid, created_at_ts desc);`,
 ];
 
 export function resolveDatabasePath(): string {

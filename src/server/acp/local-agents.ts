@@ -24,7 +24,13 @@ const STDIO_AGENTS: readonly StdioAgent[] = [
   // Keep the stored session IDs when the user supplies the corresponding ACP executable.
   { slug: "claude", legacyId: "claude", name: "Claude Code", executable: "claude-agent-acp", args: [] },
   { slug: "codex", legacyId: "codex", name: "Codex", executable: "codex-acp", args: [] },
-  { slug: "antigravity", name: "Google Antigravity", executable: "agy", args: ["acp"], macHomeBin: ".local/bin" },
+  {
+    slug: "antigravity",
+    name: "Google Antigravity",
+    executable: "agy",
+    args: ["acp", "--app-data-dir", "weibo-desk", "--include-default-customizations=false", "--sandbox"],
+    macHomeBin: ".local/bin",
+  },
   { slug: "grok-build", name: "Grok Build", executable: "grok", args: ["agent", "stdio"], macHomeBin: ".grok/bin" },
   { slug: "amp", name: "Amp", executable: "amp-acp", args: [] },
   { slug: "cline", name: "Cline", executable: "cline", args: ["--acp"] },

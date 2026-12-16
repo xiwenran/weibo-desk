@@ -2,11 +2,12 @@
 
 import type { WeiboContact } from "@/types/im";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
-  AlertCircle, Bot, History, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldAlert,
+  AlertCircle, BookMarked, Bot, FileText, History, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldAlert, X,
 } from "lucide-react";
+import { ExportObsidianDialog } from "@/components/feed/ExportObsidianDialog";
 import { useAgentController } from "@/client/agent/useAgentController";
 import { AgentComposer } from "@/components/agent/AgentComposer";
 import type { OpenAgentMessage } from "@/components/agent/AgentMarkdown";
@@ -25,6 +26,13 @@ const AgentTranscript = dynamic(
   { loading: () => <div className="min-h-0 flex-1" /> }
 );
 
+export interface ExternalAgentPrompt {
+  nonce: number;
+  postId: string;
+  postTitle: string;
+  authorName: string;
+}
+
 interface AgentPanelProps {
   contacts: WeiboContact[];
   open: boolean;
@@ -32,6 +40,11 @@ interface AgentPanelProps {
   conversationKey: ConversationKey | null;
   conversationName: string | null;
   onOpenMessage?: OpenAgentMessage;
+  externalPrompt?: ExternalAgentPrompt | null;
+  activePostId?: string | null;
+  activePostTitle?: string | null;
+  onClearActivePost?: () => void;
+  onExportNotice?: (notice: { ok: boolean; message: string }) => void;
 }
 
 function AgentSessionStatus({ view, reconnect }: { view: AgentSessionView; reconnect: () => void }) {
@@ -59,31 +72,71 @@ const QUICK_PROMPTS = [
   { label: "查找消息", prompt: "帮我找这段聊天里关于「」的消息。" },
 ];
 
+const POST_QUICK_PROMPTS = [
+  { label: "拆解表达结构", prompt: "帮我拆解这条微博的核心观点、开篇钩子和表达结构，看看有哪些可借鉴的写作角度。" },
+  { label: "结合评论区分析", prompt: "请结合这条微博的正文和热门评论区，帮我看看大家都在争论什么、有哪些容易被忽略的视角。" },
+  { label: "提炼选题切口", prompt: "这条微博能延伸出哪 2-3 个适合普通人读的公众号/视频号选题切口？" },
+];
+
 function EmptyAgentPanel({
   scoped,
   creating,
+  activePostTitle,
   onPrompt,
 }: {
   scoped: boolean;
   creating: boolean;
+  activePostTitle?: string | null;
   onPrompt(prompt: string): void;
 }) {
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-[min(9vh,4rem)] pb-4">
-      <div className="mx-auto max-w-84 space-y-3">
-        <div className="flex size-9 items-center justify-center rounded-xl bg-accent text-primary">
-          <Bot className="size-5" aria-hidden />
-        </div>
-        <div>
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-8">
+      <div className="w-full max-w-sm rounded-2xl bg-card p-5 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center gap-2.5">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
+            <Bot className="size-4" aria-hidden />
+          </div>
           <h2 className="text-base font-semibold text-foreground">
-            {scoped ? "想了解这段聊天的什么？" : "想查看哪些私信？"}
+            {activePostTitle
+              ? "想怎么拆解这条微博？"
+              : scoped
+                ? "想了解这段聊天的什么？"
+                : "讨论微博或群聊"}
           </h2>
-          {!scoped && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">选中一段聊天，或直接说出你想查看的范围。</p>}
         </div>
-        {scoped && (
-          <div className="flex flex-wrap gap-1.5">
+        <p className="mt-2 text-2xs leading-relaxed text-muted-foreground">
+          {activePostTitle
+            ? "已关联该条微博，直接点下面快捷角度，或在下方输入你的想法。"
+            : scoped
+              ? "可直接提问，或从下面选一个快捷指令开始。"
+              : "在「关注博主」点某条微博的「带入讨论」，或在「私信群聊」里直接提问。"}
+        </p>
+        {activePostTitle ? (
+          <div className="mt-3.5 flex flex-wrap gap-1.5">
+            {POST_QUICK_PROMPTS.map(({ label, prompt }) => (
+              <button
+                key={label}
+                type="button"
+                disabled={creating}
+                onClick={() => onPrompt(prompt)}
+                className="rounded-lg bg-muted px-2.5 py-1.5 text-2xs text-secondary-foreground transition-colors hover:bg-accent hover:text-primary disabled:opacity-50"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : scoped && (
+          <div className="mt-3.5 flex flex-wrap gap-1.5">
             {QUICK_PROMPTS.map(({ label, prompt }) => (
-              <Button key={label} type="button" variant="outline" size="xs" disabled={creating} onClick={() => onPrompt(prompt)}>{label}</Button>
+              <button
+                key={label}
+                type="button"
+                disabled={creating}
+                onClick={() => onPrompt(prompt)}
+                className="rounded-lg bg-muted px-2.5 py-1.5 text-2xs text-secondary-foreground transition-colors hover:bg-accent hover:text-primary disabled:opacity-50"
+              >
+                {label}
+              </button>
             ))}
           </div>
         )}
@@ -134,11 +187,35 @@ function PermissionRequests({
   );
 }
 
-export function AgentPanel({ contacts, open, onToggle, conversationKey, conversationName, onOpenMessage }: AgentPanelProps) {
+export function AgentPanel({
+  contacts,
+  open,
+  onToggle,
+  conversationKey,
+  conversationName,
+  onOpenMessage,
+  externalPrompt,
+  activePostId,
+  activePostTitle,
+  onClearActivePost,
+  onExportNotice,
+}: AgentPanelProps) {
   const { controller, snapshot } = useAgentController({ conversationKey, conversationName, enabled: open });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [allHistory, setAllHistory] = useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const lastPromptNonce = useRef<number>(0);
+
+  useEffect(() => {
+    if (!externalPrompt || externalPrompt.nonce === lastPromptNonce.current) return;
+    lastPromptNonce.current = externalPrompt.nonce;
+    setHistoryOpen(false);
+    controller.openComposer();
+    controller.setDraftScope([]);
+    controller.updateDraft("");
+    requestAnimationFrame(() => input.current?.focus());
+  }, [externalPrompt, controller]);
 
   if (!open) {
     return (
@@ -173,12 +250,42 @@ export function AgentPanel({ contacts, open, onToggle, conversationKey, conversa
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const exportableEntries = (view?.entries ?? [])
+    .filter((entry): entry is typeof entry & { kind: "user" | "agent" } =>
+      (entry.kind === "user" || entry.kind === "agent") && entry.text.trim().length > 0
+    )
+    .map((entry) => ({ role: entry.kind, text: entry.text }));
+  const hasAgentSummary = exportableEntries.some((entry) => entry.role === "agent");
+  const sessionTitle = snapshot.sessions.find((session) => session.id === view?.sessionId)?.title;
+  const exportDefaultTitle = activePostTitle || sessionTitle || conversationName || "微博讨论";
+
+  const handleAskAgentSummarize = () => {
+    controller.updateDraft(
+      "请把我们刚才的讨论整理成可直接沉淀到 Obsidian 知识库的结构化总结：包含「标题、核心观点、我的思考、可复用角度、建议归属目录（如 收件箱 / PersonalWiki/想法库 / PersonalWiki/来源资料）与标签」，直接输出 Markdown 正文供我预览确认。"
+    );
+    void controller.submitDraft({ postId: activePostId ?? null });
+  };
+
   return (
     <aside data-testid="agent-panel" data-agent-surface="" data-agent-phase={view?.phase}
       className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-background text-foreground">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-card px-3 py-2">
-        <h1 className="mr-auto whitespace-nowrap text-sm font-semibold">问 Agent</h1>
-        <div className="flex items-center gap-0.5">
+      <header data-tauri-drag-region className="flex h-14 shrink-0 items-center gap-1.5 bg-card px-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <h1 className="mr-auto whitespace-nowrap text-base font-semibold">问 Agent</h1>
+        <div className="flex items-center gap-0.5 text-muted-foreground">
+          {hasAgentSummary && (
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => setExportDialogOpen(true)}
+              title="预览并确认写入 Obsidian 知识库"
+              aria-label="整理入库"
+              data-testid="agent-export-obsidian"
+              className="mr-1 inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-2xs font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+            >
+              <BookMarked className="size-3.5" />
+              整理入库
+            </button>
+          )}
           <Button type="button" size="icon-xs" variant="ghost" onClick={() => {
             setHistoryOpen(!historyOpen);
             if (!historyOpen) void controller.refreshSessions();
@@ -236,7 +343,7 @@ export function AgentPanel({ contacts, open, onToggle, conversationKey, conversa
           )}
         </>
       ) : (
-        <EmptyAgentPanel scoped={scope.length > 0} creating={snapshot.creating} onPrompt={(prompt) => {
+        <EmptyAgentPanel scoped={scope.length > 0} creating={snapshot.creating} activePostTitle={activePostTitle} onPrompt={(prompt) => {
           controller.updateDraft(prompt);
           input.current?.focus();
           const insertion = prompt.indexOf("」");
@@ -245,39 +352,68 @@ export function AgentPanel({ contacts, open, onToggle, conversationKey, conversa
       )}
       {view && <PermissionRequests requests={view.permissions} error={view.permissionError} onResolve={controller.resolvePermission} />}
       {!historyOpen && (
-        <AgentComposer
-          draft={draft}
-          inputRef={input}
-          contacts={contacts}
-          references={scope}
-          onReferencesChange={controller.setDraftScope}
-          canSend={canSend && !snapshot.creating}
-          creating={snapshot.creating}
-          running={running}
-          sendError={draftConfigUnavailable ? "所选模型或推理强度已不可用。请重新选择或恢复默认。" :
-            error ?? (!view && !snapshot.agentsLoading && !selectedAgent?.available ? selectedAgent?.reason ?? null : null)}
-          onDraftChange={controller.updateDraft}
-          onSend={() => void controller.submitDraft()}
-          onCancel={() => void controller.cancel()}
-          externalAction={<AgentPromptDialog scope={scope} draft={draft} />}
-          options={(
-            <>
-              <AgentOptions agents={snapshot.agents} view={view} draft={snapshot.draftSession}
-                draftOptions={controller.optionsForDraft()}
-                draftOptionsLoading={draftOptionsLoading}
-                loading={snapshot.agentsLoading} locked={snapshot.creating || running}
-                onDraftChange={controller.updateDraftSession}
-                onSetConfig={(id, value) => void controller.setConfig(id, value)} />
-              {draftConfigUnavailable && (
-                <Button type="button" size="xs" variant="outline" disabled={snapshot.creating}
-                  onClick={controller.resetDraftConfig} data-testid="agent-reset-draft-config">
-                  恢复 Agent 默认
-                </Button>
-              )}
-            </>
+        <>
+          {activePostId && activePostTitle && (
+            <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2">
+              <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-3xs font-medium text-primary">
+                <FileText className="size-3 shrink-0" />
+                <span className="truncate">{activePostTitle}</span>
+                {onClearActivePost && (
+                  <button
+                    type="button"
+                    onClick={onClearActivePost}
+                    aria-label="取消关联微博"
+                    className="ml-0.5 rounded-full p-0.5 hover:bg-primary/15"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </span>
+            </div>
           )}
-        />
+          <AgentComposer
+            draft={draft}
+            inputRef={input}
+            contacts={contacts}
+            references={scope}
+            onReferencesChange={controller.setDraftScope}
+            canSend={canSend && !snapshot.creating}
+            creating={snapshot.creating}
+            running={running}
+            sendError={draftConfigUnavailable ? "所选模型或推理强度已不可用。请重新选择或恢复默认。" :
+              error ?? (!view && !snapshot.agentsLoading && !selectedAgent?.available ? selectedAgent?.reason ?? null : null)}
+            onDraftChange={controller.updateDraft}
+            onSend={() => void controller.submitDraft({ postId: activePostId ?? null })}
+            onCancel={() => void controller.cancel()}
+            externalAction={<AgentPromptDialog scope={scope} draft={draft} />}
+            options={(
+              <>
+                <AgentOptions agents={snapshot.agents} view={view} draft={snapshot.draftSession}
+                  draftOptions={controller.optionsForDraft()}
+                  draftOptionsLoading={draftOptionsLoading}
+                  loading={snapshot.agentsLoading} locked={snapshot.creating || running}
+                  onDraftChange={controller.updateDraftSession}
+                  onSetConfig={(id, value) => void controller.setConfig(id, value)} />
+                {draftConfigUnavailable && (
+                  <Button type="button" size="xs" variant="outline" disabled={snapshot.creating}
+                    onClick={controller.resetDraftConfig} data-testid="agent-reset-draft-config">
+                    恢复 Agent 默认
+                  </Button>
+                )}
+              </>
+            )}
+          />
+        </>
       )}
+      <ExportObsidianDialog
+        open={exportDialogOpen}
+        defaultTitle={exportDefaultTitle}
+        postId={activePostId ?? null}
+        entries={exportableEntries}
+        onClose={() => setExportDialogOpen(false)}
+        onAskAgentSummarize={handleAskAgentSummarize}
+        onExported={(notice) => onExportNotice?.(notice)}
+      />
     </aside>
   );
 }

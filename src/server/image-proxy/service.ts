@@ -153,7 +153,7 @@ async function fetchImage(
       method: "GET",
       headers: requestHeaders,
       redirect: "manual",
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(12000),
     });
   } catch (networkError: unknown) {
     if (networkError instanceof DOMException && networkError.name === "TimeoutError") {

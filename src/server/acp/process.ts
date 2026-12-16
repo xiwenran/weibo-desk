@@ -302,6 +302,39 @@ function closeListeners(managed: ManagedProcess): void {
 
 // --- Client side of the protocol -----------------------------------------------------------
 
+const BLOCKED_TOOL_KINDS = new Set(["edit", "delete", "move"]);
+const BLOCKED_EXECUTE_PATTERNS: readonly RegExp[] = [
+  /obsidian/i,
+  /personalwiki/i,
+  /(?:^|[\s;|&])(?:rm|rmdir|mv|chmod|chown|git\s+(?:push|reset|clean|checkout)|sudo)\b/i,
+  /(?:^|[^0-9])>{1,2}\s*\S/,
+];
+
+/**
+ * Guardrail for Weibo Desk: reject file-mutation tool requests and execute requests that target
+ * Obsidian or destructive shell operations before they reach interactive approval.
+ */
+export function blockedPermissionReason(toolCall: acp.ToolCallUpdate): string | null {
+  if (toolCall.kind && BLOCKED_TOOL_KINDS.has(toolCall.kind)) {
+    return `Weibo Desk 侧栏 Agent 仅限只读分析，已自动拦截写文件操作（${toolCall.kind}）`;
+  }
+  if (toolCall.kind === "execute") {
+    const rawText = [
+      toolCall.title ?? "",
+      toolCall.name ?? "",
+      typeof toolCall.rawInput === "string"
+        ? toolCall.rawInput
+        : toolCall.rawInput !== undefined
+          ? JSON.stringify(toolCall.rawInput)
+          : "",
+    ].join(" ");
+    if (BLOCKED_EXECUTE_PATTERNS.some((pattern) => pattern.test(rawText))) {
+      return "Weibo Desk 侧栏 Agent 禁止执行写入、删除或访问 Obsidian 知识库的命令，已自动拦截";
+    }
+  }
+  return null;
+}
+
 function handlePermissionRequest(
   managed: ManagedProcess,
   params: acp.RequestPermissionRequest
@@ -309,6 +342,24 @@ function handlePermissionRequest(
   if (params.sessionId !== managed.acpSessionId || !managed.turn ||
       managed.turn.cancelRequested || managed.state !== "ready") {
     return Promise.resolve({ outcome: { outcome: "cancelled" } });
+  }
+  const blocked = blockedPermissionReason(params.toolCall);
+  if (blocked) {
+    emitEvent(managed, {
+      type: "session_notice",
+      sessionId: managed.sessionId,
+      turnId: managed.turn.turnId,
+      code: "PERMISSION_BLOCKED",
+      message: blocked,
+    });
+    const rejectOption = params.options.find(
+      (option) => option.kind === "reject_once" || option.kind === "reject_always"
+    );
+    return Promise.resolve(
+      rejectOption
+        ? { outcome: { outcome: "selected", optionId: rejectOption.optionId } }
+        : { outcome: { outcome: "cancelled" } }
+    );
   }
   const options = params.options
     .slice(0, MAX_PERMISSION_OPTIONS)

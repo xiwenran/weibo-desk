@@ -28,6 +28,7 @@ Commands:
   search <query>          Substring search over locally stored history
   watch <key>             Stream newly arrived messages as NDJSON
   image <fid|url>         Download an image attachment through the app image proxy
+  feed <subcommand>       Read followed bloggers and locally cached Weibo posts
 
 Run "weibo-im <command> --help" for the options of a single command.
 
@@ -149,6 +150,23 @@ Behaviour:
   The first poll only establishes the baseline and prints nothing; use "weibo-im messages"
   for the history. Messages already seen are never printed twice. Any error ends the
   stream with the matching exit status rather than retrying silently.
+
+${COMMON_OPTIONS}
+
+${EXIT_STATUS}
+`;
+
+export const FEED_USAGE = "Usage: weibo-im feed <bloggers|posts|post <post_id>|comments <post_id>> [--uid <uid>] [--search <text>] [--limit N] [--count N]";
+
+export const FEED_HELP = `Read followed bloggers, locally stored Weibo posts, and post comments (read-only).
+
+${FEED_USAGE}
+
+Subcommands:
+  bloggers                List followed bloggers
+  posts                   List locally cached posts (filter by --uid / --search / --limit)
+  post <post_id>          Read one full post (auto-expands long text and retweet text)
+  comments <post_id>      Read top comments and replies for one post (--count 1..50)
 
 ${COMMON_OPTIONS}
 

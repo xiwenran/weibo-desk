@@ -74,26 +74,27 @@
    *
    *   4xs 10px · 3xs 11px · 2xs 12px · xs 13px · sm 14px · base 16px · lg 18px · xl 20px
    */
-  --text-4xs: 0.625rem;
-  --text-4xs--line-height: calc(0.875 / 0.625);
+  /* Echo 全局 4 档整数字阶对齐：11px (3xs) · 12px (2xs) · 13px (xs/sm 主正文) · 15px (base/lg 标题) */
+  --text-4xs: 0.6875rem;
+  --text-4xs--line-height: 1.25;
   --text-3xs: 0.6875rem;
-  --text-3xs--line-height: calc(1 / 0.6875);
+  --text-3xs--line-height: 1.3;
   --text-2xs: 0.75rem;
-  --text-2xs--line-height: calc(1.125 / 0.75);
+  --text-2xs--line-height: 1.45;
   --text-xs: 0.8125rem;
-  --text-xs--line-height: calc(1.25 / 0.8125);
-  --text-sm: 0.875rem;
-  --text-sm--line-height: calc(1.375 / 0.875);
-  --text-base: 1rem;
-  --text-base--line-height: calc(1.5 / 1);
-  --text-lg: 1.125rem;
-  --text-lg--line-height: calc(1.75 / 1.125);
-  --text-xl: 1.25rem;
-  --text-xl--line-height: calc(1.875 / 1.25);
-  --text-2xl: 1.5rem;
-  --text-2xl--line-height: calc(2.125 / 1.5);
-  --text-3xl: 2rem;
-  --text-3xl--line-height: calc(2.375 / 2);
+  --text-xs--line-height: 1.6;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.6;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.45;
+  --text-lg: 0.9375rem;
+  --text-lg--line-height: 1.45;
+  --text-xl: 1.125rem;
+  --text-xl--line-height: 1.4;
+  --text-2xl: 1.25rem;
+  --text-2xl--line-height: 1.35;
+  --text-3xl: 1.5rem;
+  --text-3xl--line-height: 1.3;
 
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -119,62 +120,63 @@
  * you sent, the tint for one that mentions you.
  */
 :root {
-  --background: #faf8f5;
-  --foreground: #1c1917;
+  /* Echo 三色去线 · 唯一品牌绿 (#07C160) 视觉基准 */
+  --background: #f6f7f9;
+  --foreground: #1f2328;
   --card: #ffffff;
-  --card-foreground: #1c1917;
+  --card-foreground: #1f2328;
   --popover: #ffffff;
-  --popover-foreground: #1c1917;
-  --primary: #ea580c;
+  --popover-foreground: #1f2328;
+  --primary: #07c160;
   --primary-foreground: #ffffff;
-  --secondary: #f5f2ec;
-  --secondary-foreground: #44403c;
-  --muted: #f0ebe2;
-  --muted-foreground: #78716c;
-  --accent: #fff7ed;
-  --accent-foreground: #c2410c;
-  --destructive: #e11d48;
+  --secondary: #eef0f3;
+  --secondary-foreground: #57606a;
+  --muted: #eef0f3;
+  --muted-foreground: #8c959f;
+  --accent: #e8f9ef;
+  --accent-foreground: #07c160;
+  --destructive: #c93b3b;
   --destructive-foreground: #ffffff;
-  --border: #e5dfd5;
-  --input: #e5dfd5;
-  --ring: #fb923c;
-  --chart-1: #ea580c;
-  --chart-2: #d97706;
-  --chart-3: #78716c;
-  --chart-4: #a8a29e;
-  --chart-5: #44403c;
+  --border: rgba(31, 35, 40, 0.06);
+  --input: #eef0f3;
+  --ring: rgba(7, 193, 96, 0.35);
+  --chart-1: #07c160;
+  --chart-2: rgba(7, 193, 96, 0.6);
+  --chart-3: #57606a;
+  --chart-4: #8c959f;
+  --chart-5: #1f2328;
   --radius: 0.625rem;
 
   /* Chrome that is neither card nor background: headers, rails, footers. */
-  --surface-raised: #f5f2ec;
-  --surface-hover: #efeae1;
+  --surface-raised: #eef0f3;
+  --surface-hover: #e9ecf1;
 
-  /* Message states. Each pairs a fill with the border that reads on top of it. */
-  --bubble-self: #fff7ed;
-  --bubble-self-border: #fdba74;
-  --bubble-mention: #fef3c7;
-  --bubble-mention-border: #fbbf24;
-  --bubble-recalled: #fdf2f4;
-  --bubble-recalled-border: #fecdd3;
-  --notice: #efeae1;
-  --notice-foreground: #78716c;
-  --highlight: #fde68a;
-  --highlight-foreground: #1c1917;
+  /* Message states. */
+  --bubble-self: #e8f9ef;
+  --bubble-self-border: rgba(7, 193, 96, 0.22);
+  --bubble-mention: #fff8eb;
+  --bubble-mention-border: rgba(229, 138, 36, 0.3);
+  --bubble-recalled: #fdf2f2;
+  --bubble-recalled-border: rgba(201, 59, 59, 0.22);
+  --notice: #eef0f3;
+  --notice-foreground: #8c959f;
+  --highlight: #e8f9ef;
+  --highlight-foreground: #1f2328;
 
   /* Status colours used by the transport/phase chrome. */
-  --success: #047857;
-  --warning: #b45309;
-  --warning-surface: #fffbeb;
-  --warning-border: #fde68a;
+  --success: #07c160;
+  --warning: #e58a24;
+  --warning-surface: #fff8eb;
+  --warning-border: rgba(229, 138, 36, 0.3);
 
-  --sidebar: #f5f2ec;
-  --sidebar-foreground: #1c1917;
-  --sidebar-primary: #ea580c;
+  --sidebar: #f6f7f9;
+  --sidebar-foreground: #1f2328;
+  --sidebar-primary: #07c160;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #efeae1;
-  --sidebar-accent-foreground: #c2410c;
-  --sidebar-border: #e5dfd5;
-  --sidebar-ring: #fb923c;
+  --sidebar-accent: #e9ecf1;
+  --sidebar-accent-foreground: #07c160;
+  --sidebar-border: rgba(31, 35, 40, 0.06);
+  --sidebar-ring: rgba(7, 193, 96, 0.35);
 }
 
 .dark {
@@ -234,8 +236,28 @@
  * utility classes Streamdown ships with regardless of specificity.
  */
 [data-agent-markdown] {
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: 1.65;
+}
+
+/* 仅用 WebKit 伪元素画无轨微细滚动条（不写 scrollbar-width，避免 WKWebView 强制画白底经典槽） */
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+  background: transparent;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(31, 35, 40, 0.14);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(31, 35, 40, 0.28);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 [data-agent-markdown="thinking"] {

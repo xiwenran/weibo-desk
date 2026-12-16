@@ -88,7 +88,19 @@ export function GroupSettings({ ref, filter = emptyBannerFilter, onFilterSaved, 
     </DialogContent></Dialog>;
   return <>
     <Dialog open={open} onOpenChange={changeOpen}>
-      {!fromRow && <DialogTrigger render={<Button size="sm" variant="outline" />}><Settings />群设置</DialogTrigger>}
+      {!fromRow && (
+        <DialogTrigger
+          render={
+            <button
+              type="button"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-muted px-2.5 text-2xs font-medium text-secondary-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+            />
+          }
+        >
+          <Settings className="size-3.5" />
+          群设置
+        </DialogTrigger>
+      )}
       {open && <DialogContent className="max-h-[90dvh] overflow-hidden" finalFocus={fromRow && (() => fromRow.button)}>
         <div className="pr-6"><DialogTitle>群设置</DialogTitle><DialogDescription className="truncate text-sm">{groupName}</DialogDescription></div>
         <Tabs.Root defaultValue="notifications" className="flex min-h-0 flex-col gap-4">

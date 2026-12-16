@@ -2,9 +2,9 @@
 
 import type { WeiboContact } from "@/types/im";
 
-import { useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { usePanelRef, type PanelImperativeHandle } from "react-resizable-panels";
-import { AgentPanel } from "@/components/agent/AgentPanel";
+import { AgentPanel, type ExternalAgentPrompt } from "@/components/agent/AgentPanel";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import type { ConversationKey } from "@/types/api";
 
@@ -42,11 +42,12 @@ type WorkspaceHandleProps = ComponentProps<typeof ResizableHandle> & {
   side: "contacts" | "agent";
 };
 
-function WorkspaceHandle({ panel, side, ...props }: WorkspaceHandleProps) {
+function WorkspaceHandle({ panel, side, className, ...props }: WorkspaceHandleProps) {
   const drag = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   return (
     <ResizableHandle
       {...props}
+      className={`pointer-events-none z-20 w-px bg-transparent after:hidden ${className ?? ""}`}
       onPointerDown={event => {
         if (!panel.current || !event.isPrimary || event.button !== 0) return;
         drag.current = { pointerId: event.pointerId, x: event.clientX, width: panel.current.getSize().inPixels };
@@ -74,7 +75,16 @@ function WorkspaceHandle({ panel, side, ...props }: WorkspaceHandleProps) {
           saveSetting(CONTACT_WIDTH.key, String(Math.round(available * percent / 100)));
         }
       }}
-    />
+    >
+      {/* 方案 A：仅在顶部 56px 顶栏接缝处响应左右拖拽，平时呈极细 18px 短竖线轻分隔，下方滚动区域 100% 穿透 */}
+      <div
+        data-testid={`${side}-header-resize-grip`}
+        title="拖拽此处调整栏宽"
+        className="group pointer-events-auto absolute top-0 left-1/2 flex h-14 w-3.5 -translate-x-1/2 cursor-col-resize items-center justify-center"
+      >
+        <span className="h-[18px] w-px rounded-full bg-black/[0.09] transition-all group-hover:h-6 group-hover:w-[3px] group-hover:bg-primary/70 group-active:bg-primary" />
+      </div>
+    </ResizableHandle>
   );
 }
 
@@ -85,21 +95,58 @@ type WorkspacePanelsProps = {
   conversationKey: ConversationKey | null;
   conversationName: string | null;
   onOpenMessage: (key: ConversationKey, messageId: string) => void;
+  sidebarCollapsed?: boolean;
+  agentOpen?: boolean;
+  onAgentOpenChange?: (open: boolean) => void;
+  externalPrompt?: ExternalAgentPrompt | null;
+  activePostId?: string | null;
+  activePostTitle?: string | null;
+  onClearActivePost?: () => void;
+  onExportNotice?: (notice: { ok: boolean; message: string }) => void;
 };
 
-export default function WorkspacePanels({ contacts, conversations, children, conversationKey, conversationName, onOpenMessage }: WorkspacePanelsProps) {
+export default function WorkspacePanels({
+  contacts,
+  conversations,
+  children,
+  conversationKey,
+  conversationName,
+  onOpenMessage,
+  sidebarCollapsed = false,
+  agentOpen: controlledAgentOpen,
+  onAgentOpenChange,
+  externalPrompt,
+  activePostId,
+  activePostTitle,
+  onClearActivePost,
+  onExportNotice,
+}: WorkspacePanelsProps) {
   const [contactWidth] = useState(() => storedWidth(CONTACT_WIDTH));
   const [agentWidth, setAgentWidth] = useState(() => storedWidth(AGENT_WIDTH));
-  const [agentOpen, setAgentOpen] = useState(() => readSetting(AGENT_OPEN_KEY) === "true");
+  const [internalAgentOpen, setInternalAgentOpen] = useState(() => readSetting(AGENT_OPEN_KEY) === "true");
+  const agentOpen = controlledAgentOpen ?? internalAgentOpen;
+  const lastOpenedNonce = useRef<number>(0);
+
+  function setAgentOpenState(next: boolean) {
+    if (next) setAgentWidth(storedWidth(AGENT_WIDTH));
+    saveSetting(AGENT_OPEN_KEY, String(next));
+    if (onAgentOpenChange) onAgentOpenChange(next);
+    else setInternalAgentOpen(next);
+  }
+
+  useEffect(() => {
+    if (!externalPrompt || externalPrompt.nonce === lastOpenedNonce.current) return;
+    lastOpenedNonce.current = externalPrompt.nonce;
+    setAgentOpenState(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalPrompt]);
   const group = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
   const contactsPanel = usePanelRef();
   const agentPanel = usePanelRef();
 
   function toggleAgent() {
-    if (!agentOpen) setAgentWidth(storedWidth(AGENT_WIDTH));
-    saveSetting(AGENT_OPEN_KEY, String(!agentOpen));
-    setAgentOpen(!agentOpen);
+    setAgentOpenState(!agentOpen);
   }
 
   const agent = (
@@ -110,6 +157,11 @@ export default function WorkspacePanels({ contacts, conversations, children, con
       conversationKey={conversationKey}
       conversationName={conversationName}
       onOpenMessage={onOpenMessage}
+      externalPrompt={externalPrompt}
+      activePostId={activePostId}
+      activePostTitle={activePostTitle}
+      onClearActivePost={onClearActivePost}
+      onExportNotice={onExportNotice}
     />
   );
 
@@ -118,30 +170,35 @@ export default function WorkspacePanels({ contacts, conversations, children, con
       orientation="horizontal"
       elementRef={group}
       onLayoutChanged={(layout, { isUserInteraction }) => {
-        if (!isUserInteraction || !group.current || !divider.current) return;
+        if (!isUserInteraction || !group.current || !divider.current || sidebarCollapsed) return;
         const panelSpace = group.current.clientWidth - divider.current.offsetWidth;
-        saveSetting(CONTACT_WIDTH.key, String(Math.round(panelSpace * layout.contacts / 100)));
+        if (typeof layout.contacts === "number") {
+          saveSetting(CONTACT_WIDTH.key, String(Math.round(panelSpace * layout.contacts / 100)));
+        }
       }}
     >
-      <ResizablePanel
-        id="contacts"
-        panelRef={contactsPanel}
-        defaultSize={contactWidth}
-        minSize={CONTACT_WIDTH.min}
-        maxSize={CONTACT_WIDTH.max}
-        groupResizeBehavior="preserve-pixel-size"
-        style={PANEL_STYLE}
-      >
-        {conversations}
-      </ResizablePanel>
-      <WorkspaceHandle
-        panel={contactsPanel}
-        side="contacts"
-        id="contacts-resize-handle"
-        elementRef={divider}
-        aria-label="调整会话列表宽度"
-        className="z-10 after:w-3 hover:bg-primary/40 focus-visible:bg-primary"
-      />
+      {!sidebarCollapsed && (
+        <>
+          <ResizablePanel
+            id="contacts"
+            panelRef={contactsPanel}
+            defaultSize={contactWidth}
+            minSize={CONTACT_WIDTH.min}
+            maxSize={CONTACT_WIDTH.max}
+            groupResizeBehavior="preserve-pixel-size"
+            style={PANEL_STYLE}
+          >
+            {conversations}
+          </ResizablePanel>
+          <WorkspaceHandle
+            panel={contactsPanel}
+            side="contacts"
+            id="contacts-resize-handle"
+            elementRef={divider}
+            aria-label="调整会话列表宽度"
+          />
+        </>
+      )}
       <ResizablePanel id="workspace" minSize={agentOpen ? MESSAGE_MIN_WIDTH + AGENT_MIN_WIDTH + 4 : 360} className="flex min-w-0" style={PANEL_STYLE}>
         <ResizablePanelGroup
           orientation="horizontal"
@@ -159,10 +216,8 @@ export default function WorkspacePanels({ contacts, conversations, children, con
               <WorkspaceHandle
                 panel={agentPanel}
                 side="agent"
-                withHandle
                 id="agent-panel-resize-handle"
                 aria-label="调整 Agent 面板宽度"
-                className="z-10 w-1 after:w-3 hover:bg-primary/40 focus-visible:bg-primary"
               />
               <ResizablePanel
                 id="agent-side-panel"
@@ -178,7 +233,6 @@ export default function WorkspacePanels({ contacts, conversations, children, con
             </>
           )}
         </ResizablePanelGroup>
-        {!agentOpen && agent}
       </ResizablePanel>
     </ResizablePanelGroup>
   );

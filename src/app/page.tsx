@@ -2,6 +2,7 @@
 
 import React, { useState, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
+import { Bot, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { IMFilterType, IMSettings, type WeiboMessage } from "@/types/im";
 import { DEFAULT_SETTINGS } from "@/client/im/notifications";
 import { useImController } from "@/client/im/useImController";
@@ -16,6 +17,11 @@ import { HistoryDialog } from "@/components/backup/HistoryDialog";
 import { backupRequest } from "@/components/backup/api";
 import { SettingsModal } from "@/components/im/SettingsModal";
 import { NotificationToastContainer, ToastItem } from "@/components/im/NotificationToast";
+import { BloggerSidebar } from "@/components/feed/BloggerSidebar";
+import { BloggerFeedPane } from "@/components/feed/BloggerFeedPane";
+import { useBloggerFeed } from "@/components/feed/useBloggerFeed";
+import type { ExternalAgentPrompt } from "@/components/agent/AgentPanel";
+import type { BloggerPost } from "@/server/feed/types";
 import type { ConversationKey } from "@/types/api";
 
 // The first layout uses this device's saved widths and expanded state.
@@ -32,6 +38,12 @@ function toConversationKey(value: string | null): ConversationKey | null {
 }
 
 export default function Home() {
+  const [workspaceTab, setWorkspaceTab] = useState<"im" | "feed">("im");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [externalPrompt, setExternalPrompt] = useState<ExternalAgentPrompt | null>(null);
+  const [activePost, setActivePost] = useState<{ id: string; title: string } | null>(null);
+  const promptNonce = useRef(0);
   const [filter, setFilter] = useState<IMFilterType>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [settings, setSettings] = useState<IMSettings>(DEFAULT_SETTINGS);
@@ -149,6 +161,33 @@ export default function Home() {
   }, [addToast, sessionChanged]);
 
   const currentUser = useAccountProfile(accountId);
+  const feed = useBloggerFeed(accountId, workspaceTab === "feed");
+  const handleSwitchTab = useCallback((next: "im" | "feed") => {
+    setWorkspaceTab(next);
+    if (next === "im") {
+      setActivePost(null);
+    }
+  }, []);
+  const handleDiscussPost = useCallback((post: BloggerPost) => {
+    const title = `${post.authorName} · ${post.textRaw.replace(/\s+/g, " ").slice(0, 18)}`;
+    setActivePost({ id: post.postId, title });
+    setExternalPrompt({
+      nonce: ++promptNonce.current,
+      postId: post.postId,
+      postTitle: title,
+      authorName: post.authorName,
+    });
+  }, []);
+  const handleClearActivePost = useCallback(() => setActivePost(null), []);
+  const handleExportNotice = useCallback(
+    (notice: { ok: boolean; message: string }) => {
+      addToast({
+        title: notice.ok ? "已写入 Obsidian" : "写入失败",
+        body: notice.message,
+      });
+    },
+    [addToast]
+  );
   const rowGroup = rowSettings && rowSettings.account === accountId
     ? contacts.find(contact => contact.user.type === 2 && String(contact.user.id) === rowSettings.id) : undefined;
   const openRowSettings = useCallback((id: string, button: HTMLButtonElement) => {
@@ -189,69 +228,205 @@ export default function Home() {
       <WorkspacePanels
         key={accountId}
         contacts={contacts}
-        conversationKey={agentConversationKey}
-        conversationName={selectedContact?.user.name ?? null}
+        conversationKey={workspaceTab === "im" ? agentConversationKey : null}
+        conversationName={workspaceTab === "im" ? (selectedContact?.user.name ?? null) : null}
         onOpenMessage={handleOpenAgentMessage}
+        sidebarCollapsed={sidebarCollapsed}
+        agentOpen={agentOpen}
+        onAgentOpenChange={setAgentOpen}
+        externalPrompt={externalPrompt}
+        activePostId={activePost?.id ?? null}
+        activePostTitle={activePost?.title ?? null}
+        onClearActivePost={handleClearActivePost}
+        onExportNotice={handleExportNotice}
         conversations={
-          <ConversationList
-            contacts={contacts}
-            selectedKey={selectedKey}
-            onSelectKey={selectConversation}
-            onGroupSettings={openRowSettings}
-            filter={filter}
-            onFilterChange={setFilter}
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            globalDnd={settings.doNotDisturb}
-            onToggleGlobalDnd={handleToggleGlobalDnd}
-            onOpenSettings={handleOpenSettings}
-            currentUser={currentUser}
-            contactsLoading={contactsLoading}
-            contactsError={contactsError}
-            contactsErrorCode={contactsErrorCode}
-            onLogin={handleLogin}
-            loginPending={loginPending}
-            upstream={upstream}
-            onRetryContacts={retryContacts}
-          />
+          <div className="flex h-full min-h-0 flex-col bg-sidebar">
+            <div
+              data-tauri-drag-region
+              className="flex h-14 shrink-0 items-center gap-1.5 bg-card pr-3 pl-[78px] shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab("im")}
+                  className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
+                    workspaceTab === "im"
+                      ? "bg-accent text-primary"
+                      : "text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
+                  }`}
+                >
+                  私信群聊
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab("feed")}
+                  className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
+                    workspaceTab === "feed"
+                      ? "bg-accent text-primary"
+                      : "text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
+                  }`}
+                >
+                  关注博主
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                title="收起左侧栏"
+                aria-label="收起左侧栏"
+                className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+              >
+                <PanelLeftClose className="size-4" />
+              </button>
+            </div>
+            {workspaceTab === "im" ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <ConversationList
+                  contacts={contacts}
+                  selectedKey={selectedKey}
+                  onSelectKey={selectConversation}
+                  onGroupSettings={openRowSettings}
+                  filter={filter}
+                  onFilterChange={setFilter}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  globalDnd={settings.doNotDisturb}
+                  onToggleGlobalDnd={handleToggleGlobalDnd}
+                  onOpenSettings={handleOpenSettings}
+                  currentUser={currentUser}
+                  contactsLoading={contactsLoading}
+                  contactsError={contactsError}
+                  contactsErrorCode={contactsErrorCode}
+                  onLogin={handleLogin}
+                  loginPending={loginPending}
+                  upstream={upstream}
+                  onRetryContacts={retryContacts}
+                />
+              </div>
+            ) : (
+              <BloggerSidebar
+                bloggers={feed.bloggers}
+                selectedUid={feed.selectedUid}
+                loading={feed.loadingBloggers}
+                refreshingUid={feed.refreshingUid}
+                adding={feed.adding}
+                error={feed.sidebarError}
+                onSelectUid={feed.setSelectedUid}
+                onAddBlogger={async (input) => {
+                  const res = await feed.handleAddBlogger(input);
+                  if (res.ok && res.message) {
+                    addToast({ title: "关注博主", body: res.message });
+                  }
+                  return res.ok;
+                }}
+                onRefreshBlogger={(uid) => {
+                  void feed.handleRefresh(uid).then((res) => {
+                    if (res.message) {
+                      addToast({ title: res.ok ? "动态已刷新" : "刷新提示", body: res.message });
+                    }
+                  });
+                }}
+                onRemoveBlogger={(uid) => void feed.handleRemoveBlogger(uid)}
+              />
+            )}
+          </div>
         }
       >
-        <MessagePane
-          key={paneKey}
-          onReply={replyToMessage}
-          onLike={selectedKey?.startsWith("group:") ? setLike : undefined}
-          locateQuote={locateQuote}
-          accountId={accountId}
-          contact={selectedContact}
-          conversationKey={selectedKey}
-          messages={activeState.messages}
-          loading={activeState.loading}
-          loadingHistory={activeState.loadingHistory}
-          hasMoreHistory={activeState.hasMoreHistory}
-          nextCursor={activeState.nextCursor}
-          error={activeState.error}
-          readState={activeState.readState}
-          readError={activeState.readError}
-          initialUnreadCount={activeState.initialUnreadCount}
-          openingLatestId={activeState.openingLatestId}
-          searchExtending={activeState.searchExtending}
-          searchExtendError={activeState.searchExtendError}
-          jumpToMessageId={messageJump?.key === selectedKey ? messageJump.messageId : undefined}
-          onMessageJump={handleMessageJump}
-          onLoadHistory={loadHistory}
-          // `extendHistory` takes an optional target count, so the click event must not be
-          // forwarded into it as one.
-          onExtendHistory={handleExtendHistory}
-          onSaveDesktopReminder={saveDesktopReminder}
-          onBannerFilterSaved={bannerFilterSaved}
-          onToggleMute={toggleMute}
-          onMarkRead={markCurrentConversationAsRead}
-          readBlockedReason={readBlockedReason}
-          onRetryMessages={retryActiveConversationMessages}
-          currentUser={currentUser}
-        />
-        {accountId && selectedKey && selectedContact && (
-          <MessageComposer ref={composer} key={accountId} accountId={accountId} conversationKey={selectedKey} onSend={sendMessage} />
+        {workspaceTab === "im" ? (
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <MessagePane
+              key={paneKey}
+              overlayTrafficLights={sidebarCollapsed}
+              leadingAction={
+                sidebarCollapsed ? (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarCollapsed(false)}
+                    title="展开左侧栏"
+                    aria-label="展开左侧栏"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                  >
+                    <PanelLeftOpen className="size-4" />
+                  </button>
+                ) : undefined
+              }
+              trailingAction={
+                !agentOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => setAgentOpen(true)}
+                    title="展开 Agent 侧栏"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-2xs font-medium text-primary transition-colors hover:bg-primary/15"
+                  >
+                    <Bot className="size-3.5" />
+                    问 Agent
+                  </button>
+                ) : undefined
+              }
+              onReply={replyToMessage}
+              onLike={selectedKey?.startsWith("group:") ? setLike : undefined}
+              locateQuote={locateQuote}
+              accountId={accountId}
+              contact={selectedContact}
+              conversationKey={selectedKey}
+              messages={activeState.messages}
+              loading={activeState.loading}
+              loadingHistory={activeState.loadingHistory}
+              hasMoreHistory={activeState.hasMoreHistory}
+              nextCursor={activeState.nextCursor}
+              error={activeState.error}
+              readState={activeState.readState}
+              readError={activeState.readError}
+              initialUnreadCount={activeState.initialUnreadCount}
+              openingLatestId={activeState.openingLatestId}
+              searchExtending={activeState.searchExtending}
+              searchExtendError={activeState.searchExtendError}
+              jumpToMessageId={messageJump?.key === selectedKey ? messageJump.messageId : undefined}
+              onMessageJump={handleMessageJump}
+              onLoadHistory={loadHistory}
+              // `extendHistory` takes an optional target count, so the click event must not be
+              // forwarded into it as one.
+              onExtendHistory={handleExtendHistory}
+              onSaveDesktopReminder={saveDesktopReminder}
+              onBannerFilterSaved={bannerFilterSaved}
+              onToggleMute={toggleMute}
+              onMarkRead={markCurrentConversationAsRead}
+              readBlockedReason={readBlockedReason}
+              onRetryMessages={retryActiveConversationMessages}
+              currentUser={currentUser}
+            />
+            {accountId && selectedKey && selectedContact && (
+              <MessageComposer ref={composer} key={accountId} accountId={accountId} conversationKey={selectedKey} onSend={sendMessage} />
+            )}
+          </div>
+        ) : (
+          <BloggerFeedPane
+            selectedBlogger={feed.selectedBlogger}
+            posts={feed.posts}
+            loading={feed.loadingPosts}
+            refreshing={feed.refreshingFeed}
+            loadingMore={feed.loadingMore}
+            hasMore={feed.hasMore}
+            expandingPostId={feed.expandingPostId}
+            searchQuery={feed.searchQuery}
+            error={feed.feedError}
+            activeDiscussionPostId={activePost?.id ?? null}
+            sidebarCollapsed={sidebarCollapsed}
+            agentOpen={agentOpen}
+            onExpandSidebar={() => setSidebarCollapsed(false)}
+            onOpenAgent={() => setAgentOpen(true)}
+            onSearchChange={feed.setSearchQuery}
+            onRefresh={() => {
+              void feed.handleRefresh().then((res) => {
+                if (res.message) {
+                  addToast({ title: res.ok ? "动态已刷新" : "刷新提示", body: res.message });
+                }
+              });
+            }}
+            onLoadMore={() => void feed.handleLoadMore()}
+            onExpandPost={(postId, target) => void feed.handleExpandPost(postId, target)}
+            onDiscussPost={handleDiscussPost}
+          />
         )}
       </WorkspacePanels>
 

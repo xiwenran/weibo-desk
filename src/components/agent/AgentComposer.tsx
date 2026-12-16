@@ -91,35 +91,35 @@ export function AgentComposer({
   };
 
   return (
-    <footer className="shrink-0 border-t border-border bg-background px-3 pt-2 pb-3">
+    <footer className="shrink-0 bg-background px-3.5 pt-1 pb-3.5">
       {sendError && (
         <p
           role="alert"
           data-testid="agent-send-error"
-          className="mb-2 flex items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+          className="mb-2 flex items-start gap-1.5 rounded-xl bg-destructive/10 px-3 py-2 text-2xs text-destructive"
         >
-          <AlertCircle className="mt-0.5 size-3 shrink-0" />
+          <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-words">{sendError}</span>
         </p>
       )}
-      <div className="relative rounded-xl border border-input bg-card focus-within:border-ring">
+      <div className="relative rounded-2xl bg-card p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.055)] ring-1 ring-black/[0.04] focus-within:ring-2 focus-within:ring-primary/35">
         {mention && (
-          <div id={listId} role="listbox" aria-label="添加群聊" className="absolute inset-x-0 bottom-full z-20 mb-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md">
+          <div id={listId} role="listbox" aria-label="添加群聊" className="absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-48 overflow-y-auto rounded-xl bg-popover p-1.5 shadow-lg ring-1 ring-black/[0.06]">
             {matches.map((contact, index) => (
               <button key={getContactConversationKey(contact)} type="button" role="option" id={`${listId}-${index}`}
                 aria-selected={highlight === index} onMouseDown={event => event.preventDefault()}
-                onClick={() => addContact(contact)} className="block w-full truncate rounded px-2 py-1.5 text-left text-sm hover:bg-accent aria-selected:bg-accent">
+                onClick={() => addContact(contact)} className="block w-full truncate rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-accent aria-selected:bg-accent">
                 {contact.user.name || contact.user.screen_name || contact.user.id}
               </button>
             ))}
-            {!matches.length && <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">没有匹配的其他群聊</p>}
+            {!matches.length && <p role="status" className="px-2.5 py-1.5 text-2xs text-muted-foreground">没有匹配的其他群聊</p>}
           </div>
         )}
-        <div data-testid="agent-scope" className="flex flex-wrap gap-1 px-2 empty:hidden [&:not(:empty)]:pt-2">
+        <div data-testid="agent-scope" className="flex flex-wrap gap-1 px-2 empty:hidden [&:not(:empty)]:pt-1.5">
           {references.map(ref => (
             <button key={ref.key} type="button" disabled={creating} title={`移除 ${ref.name ?? ref.key}`}
               aria-label={`移除 ${ref.name ?? ref.key}`} onClick={() => onReferencesChange(references.filter(item => item.key !== ref.key))}
-              className="inline-flex max-w-full items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground hover:bg-muted">
+              className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 text-3xs font-medium text-primary hover:bg-primary/15">
               <MessagesSquare className="size-3 shrink-0" /><span className="truncate">{ref.name ?? ref.key}</span><X className="size-3 shrink-0" />
             </button>
           ))}
@@ -131,7 +131,7 @@ export function AgentComposer({
           readOnly={creating}
           aria-label="向 Agent 提问"
           data-testid="agent-composer-input"
-          placeholder="提个问题，输入 $ 添加群聊…"
+          placeholder="输入你的想法，或输入 $ 引用群聊…"
           aria-controls={mention ? listId : undefined}
           aria-activedescendant={mention && matches[highlight] ? `${listId}-${highlight}` : undefined}
           onBlur={() => setMention(null)}
@@ -141,24 +141,27 @@ export function AgentComposer({
             if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) findMention(event.currentTarget);
           }}
           onKeyDown={handleKeyDown}
-          className="block max-h-36 min-h-16 w-full resize-y rounded-t-xl bg-transparent px-2.5 pt-2.5 pb-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+          className="block max-h-36 min-h-[60px] w-full resize-none bg-transparent px-2.5 pt-2 pb-1 text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <div className="flex min-w-0 flex-wrap items-center gap-1 px-2 py-1.5">{options}</div>
-        <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
-          {externalAction}
+        <div className="flex items-center justify-between gap-2 px-1.5 pt-1 pb-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {options}
+            <span className="sr-only">{externalAction}</span>
+          </div>
           {creating ? (
-            <span role="status" className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span role="status" className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
               <Spinner className="size-3" /> 连接中
             </span>
           ) : running ? (
             <Button key="stop" type="button" size="icon-sm" variant="destructive" onClick={onCancel}
-              data-testid="agent-stop" title="停止当前回合" aria-label="停止当前回合">
+              data-testid="agent-stop" title="停止当前回合" aria-label="停止当前回合" className="size-7 rounded-full">
               <Square className="size-3 fill-current" />
             </Button>
           ) : (
             <Button key="send" type="button" size="icon-sm" onClick={onSend}
-              disabled={!canSend || !draft.trim()} data-testid="agent-send" title="发送" aria-label="发送">
-              <ArrowUp className="size-4" />
+              disabled={!canSend || !draft.trim()} data-testid="agent-send" title="发送" aria-label="发送"
+              className="size-7 rounded-full">
+              <ArrowUp className="size-3.5" />
             </Button>
           )}
         </div>

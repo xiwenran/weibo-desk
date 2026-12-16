@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-weibo-preview"
+description = "Enables the open_weibo_preview command without any pre-configured scope."
+commands.allow = ["open_weibo_preview"]
+
+[[permission]]
+identifier = "deny-open-weibo-preview"
+description = "Denies the open_weibo_preview command without any pre-configured scope."
+commands.deny = ["open_weibo_preview"]

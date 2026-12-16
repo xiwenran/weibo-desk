@@ -22,6 +22,7 @@ fn main() {
             "get_agent_settings",
             "save_custom_agent",
             "remove_desktop_agent",
+            "open_weibo_preview",
         ]),
     ))
     .expect("failed to run tauri-build");

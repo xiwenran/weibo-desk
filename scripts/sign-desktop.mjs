@@ -3,7 +3,9 @@ import { cpSync, rmSync, readFileSync, readlinkSync, lstatSync, realpathSync } f
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-const bundle = path.resolve(process.env.CARGO_TARGET_DIR || "src-tauri/target", "release/bundle/macos/Weibo IM.app");
+const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+const productName = tauriConf.productName || "Weibo IM";
+const bundle = path.resolve(process.env.CARGO_TARGET_DIR || "src-tauri/target", `release/bundle/macos/${productName}.app`);
 const destination = path.resolve(bundle, "Contents/Resources/runtime");
 rmSync(destination, { recursive: true, force: true });
 cpSync("src-tauri/runtime", destination, { recursive: true, verbatimSymlinks: true });

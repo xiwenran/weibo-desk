@@ -14,6 +14,30 @@ mod windows_desktop;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[tauri::command]
+fn open_weibo_preview(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(url.trim()).map_err(|_| "无效链接".to_string())?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+    let label = "weibo-preview";
+    if let Some(existing) = app.get_webview_window(label) {
+        existing.navigate(parsed).map_err(|e| e.to_string())?;
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let _window = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(parsed))
+        .title("微博原文预览")
+        .inner_size(960.0, 740.0)
+        .min_inner_size(560.0, 460.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn reveal_desktop_log(app: tauri::AppHandle) -> Result<(), &'static str> {
     let path = desktop_log::current_directory(&app)?.join("desktop.log");
     match path.symlink_metadata() {
@@ -79,6 +103,7 @@ pub fn run() {
             agent_settings::get_agent_settings,
             agent_settings::save_custom_agent,
             agent_settings::remove_desktop_agent,
+            open_weibo_preview,
             notification_diagnostics::record_notification_diagnostic
         ])
         .setup(|app| {
@@ -154,16 +179,22 @@ fn setup_desktop(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
         app.manage(service);
     }
     let allowed_origin = url.origin();
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-        .title("微博私信")
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+        .title("Weibo Desk")
         .visible(false)
         .disable_drag_drop_handler()
         .inner_size(1080.0, 720.0)
         .min_inner_size(840.0, 560.0)
-        .on_navigation(move |target| target.origin() == allowed_origin)
-        .build()?;
+        .on_navigation(move |target| target.origin() == allowed_origin);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    let window = builder.build()?;
     #[cfg(target_os = "macos")]
     {
+        install_macos_menu(app);
+        apply_macos_dock_icon();
         let name = objc2_foundation::NSString::from_str("WeiboIMMain");
         // Tauri setup runs on the main thread. The WebviewWindow owns this NSWindow.
         let native: &objc2_app_kit::NSWindow = unsafe { &*window.ns_window()?.cast() };
@@ -184,6 +215,69 @@ fn setup_desktop(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>>
     window.show()?;
     login::start_renewal(app.handle().clone());
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_menu(app: &mut tauri::App) {
+    use tauri::menu::{AboutMetadata, MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let about = AboutMetadata {
+        name: Some("Weibo Desk".into()),
+        version: Some(app.package_info().version.to_string()),
+        ..Default::default()
+    };
+    let app_menu = SubmenuBuilder::new(app, "Weibo Desk")
+        .item(&PredefinedMenuItem::about(app, Some("关于 Weibo Desk"), Some(about)).expect("about item"))
+        .separator()
+        .item(&PredefinedMenuItem::services(app, Some("服务")).expect("services item"))
+        .separator()
+        .item(&PredefinedMenuItem::hide(app, Some("隐藏 Weibo Desk")).expect("hide item"))
+        .item(&PredefinedMenuItem::hide_others(app, Some("隐藏其他")).expect("hide others"))
+        .item(&PredefinedMenuItem::show_all(app, Some("全部显示")).expect("show all"))
+        .separator()
+        .item(&PredefinedMenuItem::quit(app, Some("退出 Weibo Desk")).expect("quit item"))
+        .build();
+    let edit_menu = SubmenuBuilder::new(app, "编辑")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build();
+    let window_menu = SubmenuBuilder::new(app, "窗口")
+        .minimize()
+        .maximize()
+        .separator()
+        .close_window()
+        .build();
+    if let (Ok(app_menu), Ok(edit_menu), Ok(window_menu)) = (app_menu, edit_menu, window_menu) {
+        if let Ok(menu) = MenuBuilder::new(app)
+            .items(&[&app_menu, &edit_menu, &window_menu])
+            .build()
+        {
+            let _ = app.set_menu(menu);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_icon() {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSData};
+
+    const ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+    if let Some(mtm) = MainThreadMarker::new() {
+        let data = NSData::with_bytes(ICON_PNG);
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            let app = NSApplication::sharedApplication(mtm);
+            unsafe {
+                app.setApplicationIconImage(Some(&image));
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -357,7 +357,11 @@ export class AgentController {
       if (!this.running || this.agentsRequest !== request) {
         return;
       }
-      const preferred = agents.find((agent) => agent.available) ?? agents[0] ?? null;
+      const preferred =
+        agents.find((agent) => agent.available && agent.name === "Google Antigravity") ??
+        agents.find((agent) => agent.available) ??
+        agents[0] ??
+        null;
       const selected = agents.find((agent) => agent.id === this.snapshot.draftSession.agentId);
       if (force) this.knownOptions.clear();
       this.publish({
@@ -962,10 +966,10 @@ export class AgentController {
     this.updateSessionDraft(view.sessionId, view.draft, scope);
   };
 
-  submitDraft = async () => {
+  submitDraft = async (options?: { postId?: string | null }) => {
     const { composing, view, newDraft } = this.snapshot;
     if (!composing && view) {
-      await this.send();
+      await this.send(options);
       return;
     }
     const { draftSession, draftModelOptions } = this.snapshot;
@@ -980,10 +984,10 @@ export class AgentController {
     }
     this.publish({ newDraft: "", newDraftScope: null });
     this.updateSessionDraft(sessionId, newDraft, scope);
-    await this.send();
+    await this.send(options);
   };
 
-  send = async () => {
+  send = async (options?: { postId?: string | null }) => {
     const view = this.snapshot.view;
     const sessionId = this.snapshot.selectedId;
     if (!view || !sessionId || view.sending || view.busy || view.configPending || view.phase === "unavailable") {
@@ -1027,7 +1031,11 @@ export class AgentController {
     try {
       const accepted = await transport.sendPrompt(
         sessionId,
-        { text, conversationKeys: scope.map(({ key }) => key) },
+        {
+          text,
+          conversationKeys: scope.map(({ key }) => key),
+          ...(options?.postId ? { postId: options.postId } : {}),
+        },
         { signal: request.signal }
       );
       if (!current()) {

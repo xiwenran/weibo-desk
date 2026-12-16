@@ -183,6 +183,12 @@ interface MessagePaneProps {
   searchExtendError?: string | null;
   /** Widens the searched window by ~500 messages. Absent until the host wires the controller. */
   onExtendHistory?: () => void;
+  /** Optional left-side header control (e.g. expand collapsed sidebar). */
+  leadingAction?: React.ReactNode;
+  /** Optional right-side header control (e.g. open Agent panel when collapsed). */
+  trailingAction?: React.ReactNode;
+  /** Whether to leave space on the left for macOS overlay traffic lights when sidebar is collapsed. */
+  overlayTrafficLights?: boolean;
 }
 
 export const MessagePane = React.memo(function MessagePane({
@@ -213,6 +219,9 @@ export const MessagePane = React.memo(function MessagePane({
   searchExtending = false,
   searchExtendError = null,
   onExtendHistory,
+  leadingAction,
+  trailingAction,
+  overlayTrafficLights = false,
 }: MessagePaneProps) {
   const timeline = useTimeline(accountId, conversationKey, live, tailHasOlder);
   const { page, extend, visit } = timeline;
@@ -1277,8 +1286,14 @@ export const MessagePane = React.memo(function MessagePane({
       className="relative flex flex-1 flex-col overflow-hidden bg-background"
     >
       {historyDiagnosticPanel}
-      <header className="z-10 flex h-14 flex-shrink-0 items-center justify-between border-b border-border bg-background/90 px-5 backdrop-blur-md select-none">
-        <div className="flex min-w-0 items-center gap-3">
+      <header
+        data-tauri-drag-region
+        className={`z-10 flex h-14 flex-shrink-0 items-center justify-between bg-card pr-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] select-none ${
+          overlayTrafficLights ? "pl-[78px]" : "pl-5"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5" data-tauri-drag-region>
+          {leadingAction}
           <WeiboAvatar
             src={contact.user.avatar_large || contact.user.profile_image_url}
             name={contact.user.name}
@@ -1290,11 +1305,9 @@ export const MessagePane = React.memo(function MessagePane({
           <h2 className="truncate text-base font-semibold text-foreground">{contact.user.name}</h2>
         </div>
 
-        <div className="flex flex-shrink-0 items-center gap-2">
-          <Button
+        <div className="flex flex-shrink-0 items-center gap-1.5">
+          <button
             type="button"
-            size="icon-sm"
-            variant={searchOpen ? "secondary" : "outline"}
             ref={searchToggleRef}
             data-testid="message-search-toggle"
             aria-label="搜索本会话消息"
@@ -1307,9 +1320,14 @@ export const MessagePane = React.memo(function MessagePane({
                 setSearchOpen(true);
               }
             }}
+            className={`inline-flex size-8 items-center justify-center rounded-lg transition-colors ${
+              searchOpen
+                ? "bg-accent text-primary"
+                : "bg-muted text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
+            }`}
           >
-            <Search className="h-3.5 w-3.5" />
-          </Button>
+            <Search className="size-3.5" />
+          </button>
 
           {isGroup ? <GroupSettings ref={settings} key={scope} accountId={accountId} id={String(contact.user.id)}
             name={contact.user.name} filter={filter} onFilterSaved={(account, group, next) => {
@@ -1320,54 +1338,55 @@ export const MessagePane = React.memo(function MessagePane({
                   streamContainerRef.current?.focus({ preventScroll: true });
               });
             }}
-            onSaved={onToggleMute} reminder={desktopReminderDraft(contact)} onSaveDesktop={onSaveDesktopReminder} /> : <Button
+            onSaved={onToggleMute} reminder={desktopReminderDraft(contact)} onSaveDesktop={onSaveDesktopReminder} /> : <button
             type="button"
-            size="sm"
-            variant={isMuted ? "destructive" : "outline"}
             onClick={() => {
               onToggleMute(conversationKey);
             }}
             title={isMuted ? "点击开启消息提醒" : "点击开启消息免打扰"}
-            className="text-sm"
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-2xs font-medium transition-colors ${
+              isMuted
+                ? "bg-destructive/10 text-destructive hover:bg-destructive/15"
+                : "bg-muted text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
+            }`}
           >
             {isMuted ? (
               <>
-                <BellOff className="h-3.5 w-3.5" />
-                <span>免打扰已开启</span>
+                <BellOff className="size-3.5" />
+                <span>免打扰</span>
               </>
             ) : (
               <>
-                <Bell className="h-3.5 w-3.5 text-muted-foreground" />
-                <span>接收消息提醒</span>
+                <Bell className="size-3.5" />
+                <span>消息提醒</span>
               </>
             )}
-          </Button>}
+          </button>}
 
           {!readError && hasUnread && (
-            <Button
+            <button
               type="button"
-              size="sm"
-              variant="outline"
               data-testid="mark-read"
               onClick={() => onMarkRead(true)}
               disabled={readState === "pending" || !!readHint}
               aria-describedby={readHint ? readHintId : undefined}
               title="消除会话已读游标"
-              className="text-sm"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-muted px-2.5 text-2xs font-medium text-secondary-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-50"
             >
               {readState === "pending" ? (
                 <>
                   <Spinner className="size-3.5 text-primary" />
-                  <span>正在同步...</span>
+                  <span>同步中</span>
                 </>
               ) : (
                 <>
-                  <CheckCheck className="h-3.5 w-3.5 text-success" />
+                  <CheckCheck className="size-3.5 text-success" />
                   <span>标为已读</span>
                 </>
               )}
-            </Button>
+            </button>
           )}
+          {trailingAction}
         </div>
       </header>
 
@@ -1526,8 +1545,9 @@ export const MessagePane = React.memo(function MessagePane({
           // directly to hold the reader's place across a history page. Navigation is scoped
           // to this container. A virtualised viewport would put a wrapper between
           // this ref and the element that actually scrolls.
-          className="flex-1 overflow-y-auto p-4 select-text sm:p-6"
+          className="flex-1 overflow-y-auto px-5 py-5 select-text sm:px-8"
         >
+          <div className="mx-auto w-full max-w-4xl">
           <div className="flex h-9 items-start justify-center text-xs text-muted-foreground" role="status">
             {loadingHistory && showLoadingHistory && !page ? "正在加载更早消息…"
               : !renderedWindow.start && !error && !hasMoreHistory
@@ -1670,6 +1690,7 @@ export const MessagePane = React.memo(function MessagePane({
             </div>
           )}
           <div id="messages-end" ref={messagesEndRef} />
+          </div>
         </div>
       )}
 
