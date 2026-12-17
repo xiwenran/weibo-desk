@@ -340,7 +340,7 @@ export class AgentController {
     const selected = this.snapshot.selectedId;
     if (selected) {
       this.resetStreamBudget();
-      this.openStream(selected);
+      this.openStream(selected, true);
       void this.refreshDetail(selected);
     }
   };
@@ -458,7 +458,7 @@ export class AgentController {
       view: { ...view, ...this.sessionDrafts.get(sessionId), entries: this.entriesFor(sessionId) },
     });
     void this.refreshDetail(sessionId);
-    this.openStream(sessionId);
+    this.openStream(sessionId, true);
   };
 
   /** Log-derived entries plus the prompts only this browser knows about. */
@@ -777,7 +777,7 @@ export class AgentController {
     return this.streamOpens.length >= MAX_STREAM_OPENS;
   }
 
-  private openStream(sessionId: string) {
+  private openStream(sessionId: string, preferSnapshot = false) {
     this.closeStream();
     if (!this.running) {
       return;
@@ -809,30 +809,34 @@ export class AgentController {
       this.snapshot.selectedId === sessionId;
 
     this.patchView(sessionId, { phase: "connecting" });
-    this.stream = transport.openSessionStream(sessionId, {
-      onOpen: () => {
-        if (!guard()) {
-          return;
-        }
-        this.reconnectAttempt = 0;
+    this.stream = transport.openSessionStream(
+      sessionId,
+      {
+        onOpen: () => {
+          if (!guard()) {
+            return;
+          }
+          this.reconnectAttempt = 0;
+        },
+        onEvent: (event) => {
+          // A late event from a stream the user already left must never reach the view.
+          if (!guard() || event.sessionId !== sessionId) {
+            return;
+          }
+          this.applyEvent(sessionId, event);
+        },
+        onError: () => {
+          if (!guard()) {
+            return;
+          }
+          // Every failure is handled here, including the ones the browser would have retried on
+          // its own: that retry is invisible to both budgets below and would reach `GET /events`
+          // after an idle recycle, spawning the adapter the server had just released.
+          this.scheduleReconnect(sessionId);
+        },
       },
-      onEvent: (event) => {
-        // A late event from a stream the user already left must never reach the view.
-        if (!guard() || event.sessionId !== sessionId) {
-          return;
-        }
-        this.applyEvent(sessionId, event);
-      },
-      onError: () => {
-        if (!guard()) {
-          return;
-        }
-        // Every failure is handled here, including the ones the browser would have retried on
-        // its own: that retry is invisible to both budgets below and would reach `GET /events`
-        // after an idle recycle, spawning the adapter the server had just released.
-        this.scheduleReconnect(sessionId);
-      },
-    });
+      preferSnapshot ? { preferSnapshot: true } : undefined
+    );
   }
 
   private scheduleReconnect(sessionId: string) {

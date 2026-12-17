@@ -38,7 +38,7 @@ function toConversationKey(value: string | null): ConversationKey | null {
 }
 
 export default function Home() {
-  const [workspaceTab, setWorkspaceTab] = useState<"im" | "feed">("im");
+  const [workspaceTab, setWorkspaceTab] = useState<"im" | "feed">("feed");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [externalPrompt, setExternalPrompt] = useState<ExternalAgentPrompt | null>(null);
@@ -204,6 +204,7 @@ export default function Home() {
     void locateMessage(key, messageId).then(async outcome => {
       if (messageJumpRequest.current !== request || outcome === "superseded") return;
       if (outcome === "found") {
+        setWorkspaceTab("im");
         setMessageJump({ key, messageId });
       } else {
         if (outcome === "unavailable" && accountId) {
@@ -248,6 +249,17 @@ export default function Home() {
               <div className="flex min-w-0 flex-1 items-center gap-1">
                 <button
                   type="button"
+                  onClick={() => handleSwitchTab("feed")}
+                  className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
+                    workspaceTab === "feed"
+                      ? "bg-accent text-primary"
+                      : "text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
+                  }`}
+                >
+                  博主动态
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleSwitchTab("im")}
                   className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
                     workspaceTab === "im"
@@ -256,17 +268,6 @@ export default function Home() {
                   }`}
                 >
                   私信群聊
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchTab("feed")}
-                  className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
-                    workspaceTab === "feed"
-                      ? "bg-accent text-primary"
-                      : "text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
-                  }`}
-                >
-                  关注博主
                 </button>
               </div>
               <button
@@ -411,6 +412,12 @@ export default function Home() {
             searchQuery={feed.searchQuery}
             error={feed.feedError}
             activeDiscussionPostId={activePost?.id ?? null}
+            needsLogin={
+              !accountId &&
+              (contactsErrorCode === "SESSION_MISSING" || contactsErrorCode === "SESSION_EXPIRED")
+            }
+            loginPending={loginPending}
+            onLogin={handleLogin}
             sidebarCollapsed={sidebarCollapsed}
             agentOpen={agentOpen}
             onExpandSidebar={() => setSidebarCollapsed(false)}

@@ -230,8 +230,13 @@ export interface AgentStream {
  * released, and would do so outside every budget the controller keeps. The stream is closed
  * on the first error instead, and the caller decides whether to open a new one.
  */
-export function openSessionStream(sessionId: string, handlers: AgentStreamHandlers): AgentStream {
-  const source = new EventSource(`${BASE}/sessions/${encodeURIComponent(sessionId)}/events`);
+export function openSessionStream(
+  sessionId: string,
+  handlers: AgentStreamHandlers,
+  options?: { preferSnapshot?: boolean }
+): AgentStream {
+  const query = options?.preferSnapshot ? "?snapshot=1" : "";
+  const source = new EventSource(`${BASE}/sessions/${encodeURIComponent(sessionId)}/events${query}`);
   let closed = false;
 
   const close = () => {

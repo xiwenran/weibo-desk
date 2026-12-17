@@ -110,7 +110,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       data-testid="agent-copy"
       title={label}
       aria-label={label}
-      className="absolute -top-1 -right-1 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+      className="absolute -top-1 -right-1 bg-background/85 opacity-0 backdrop-blur-xs transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
     >
       {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
     </Button>
@@ -139,33 +139,31 @@ function AgentRow({ avatar, children }: { avatar?: boolean; children: React.Reac
 function ThinkingEntry({ entry }: { entry: TranscriptEntry }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <Bubble variant="muted" className="max-w-full">
-      <BubbleContent
-        data-testid="agent-entry-thinking"
-        className="w-full border-border bg-secondary p-0"
+    <div
+      data-testid="agent-entry-thinking"
+      className="w-full rounded-md bg-muted/45 text-secondary-foreground"
+    >
+      <button
+        type="button"
+        onClick={() => {
+          setExpanded((previous) => !previous);
+        }}
+        aria-expanded={expanded}
+        className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-2xs font-medium text-muted-foreground select-none hover:text-foreground"
       >
-        <button
-          type="button"
-          onClick={() => {
-            setExpanded((previous) => !previous);
-          }}
-          aria-expanded={expanded}
-          className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-secondary-foreground select-none hover:text-foreground"
-        >
-          {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          <Brain className="h-3.5 w-3.5 text-primary" />
-          <span>思考过程</span>
-          <span className="ml-auto font-mono text-2xs text-muted-foreground">
-            {entry.text.length} 字
-          </span>
-        </button>
-        {expanded && (
-          <div className="px-3 pb-2 break-words text-secondary-foreground select-text">
-            <AgentMarkdown content={entry.text} variant="thinking" />
-          </div>
-        )}
-      </BubbleContent>
-    </Bubble>
+        {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+        <Brain className="h-3 w-3 shrink-0 text-primary/80" />
+        <span>思考过程</span>
+        <span className="ml-auto font-mono text-3xs text-muted-foreground/80">
+          {entry.text.length} 字
+        </span>
+      </button>
+      {expanded && (
+        <div className="border-t border-border/60 px-2.5 py-2 break-words text-secondary-foreground select-text">
+          <AgentMarkdown content={entry.text} variant="thinking" />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -178,7 +176,7 @@ function ProcessEntry({ entry }: { entry: TranscriptEntry }) {
       return (
         <p
           data-testid="agent-entry-permission"
-          className="flex items-center gap-1.5 px-0.5 text-2xs text-muted-foreground"
+          className="flex items-center gap-1.5 px-0.5 text-3xs text-muted-foreground"
         >
           <ShieldCheck className="h-3 w-3 flex-shrink-0 text-success" />
           <span className="truncate">{entry.text}</span>
@@ -186,26 +184,24 @@ function ProcessEntry({ entry }: { entry: TranscriptEntry }) {
       );
     default:
       return (
-        <Bubble variant="outline" className="max-w-full">
-          <BubbleContent
-            data-testid="agent-entry-tool"
-            data-status={entry.tool?.status ?? "pending"}
-            className="flex w-full flex-row items-center gap-1.5 border-border px-2.5 py-1.5"
+        <div
+          data-testid="agent-entry-tool"
+          data-status={entry.tool?.status ?? "pending"}
+          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-2xs transition-colors hover:bg-muted/50"
+        >
+          <Terminal className="h-3 w-3 flex-shrink-0 text-muted-foreground/80" />
+          <span
+            // The avatar gutter narrows the row, so the full command has to stay reachable.
+            title={entry.tool?.title}
+            className="min-w-0 flex-1 truncate font-mono text-3xs text-secondary-foreground select-text"
           >
-            <Terminal className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
-            <span
-              // The avatar gutter narrows the row, so the full command has to stay reachable.
-              title={entry.tool?.title}
-              className="min-w-0 flex-1 truncate text-xs font-medium text-foreground select-text"
-            >
-              {entry.tool?.title}
-            </span>
-            <span className="flex flex-shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-              <ToolStatusIcon status={entry.tool?.status ?? "pending"} />
-              {TOOL_STATUS_LABEL[entry.tool?.status ?? "pending"] ?? entry.tool?.status}
-            </span>
-          </BubbleContent>
-        </Bubble>
+            {entry.tool?.title}
+          </span>
+          <span className="flex flex-shrink-0 items-center gap-1 text-3xs text-muted-foreground">
+            <ToolStatusIcon status={entry.tool?.status ?? "pending"} />
+            {TOOL_STATUS_LABEL[entry.tool?.status ?? "pending"] ?? entry.tool?.status}
+          </span>
+        </div>
       );
   }
 }
@@ -245,10 +241,11 @@ function OutcomeRow({ entry }: { entry: TranscriptEntry }) {
 }
 
 function ProcessBlock({ turn, running }: { turn: TranscriptTurn; running: boolean }) {
-  // `undefined` means "follow the turn": open while it runs, folded once it is done. An explicit
-  // choice sticks, so a reader who opened a finished turn does not lose it on the next render.
+  // Open only while running and before answer text arrives, so the trace never buries the reply.
+  // An explicit user toggle sticks across renders.
   const [override, setOverride] = useState<boolean | undefined>(undefined);
-  const expanded = override ?? running;
+  const autoOpen = running && turn.messages.length === 0;
+  const expanded = override ?? autoOpen;
   const { toolCount, failedCount, thinkingChars } = summarizeProcess(turn.process);
 
   const parts: string[] = [];
@@ -260,54 +257,48 @@ function ProcessBlock({ turn, running }: { turn: TranscriptTurn; running: boolea
   }
 
   return (
-    <AgentRow>
-      <Bubble variant="outline" className="w-full max-w-full">
-        <BubbleContent
-          data-testid="agent-process"
-          data-expanded={expanded ? "true" : "false"}
-          data-running={running ? "true" : "false"}
-          className="w-full border-border p-0"
+    <div
+      data-testid="agent-process"
+      data-expanded={expanded ? "true" : "false"}
+      data-running={running ? "true" : "false"}
+      className="w-full"
+    >
+      <button
+        type="button"
+        data-testid="agent-process-toggle"
+        aria-expanded={expanded}
+        onClick={() => {
+          setOverride(!expanded);
+        }}
+        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors select-none hover:bg-muted/75 hover:text-foreground"
+      >
+        {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+        {running ? (
+          <Spinner className="size-3 shrink-0 text-primary" />
+        ) : (
+          <ListTree className="h-3 w-3 shrink-0 text-primary/80" />
+        )}
+        <span className="flex-shrink-0 whitespace-nowrap">执行与思考过程</span>
+        {failedCount > 0 && (
+          <AlertTriangle className="h-3 w-3 flex-shrink-0 text-destructive" />
+        )}
+        {parts.length > 0 && (
+          <span className="min-w-0 truncate font-mono text-3xs text-muted-foreground/85">
+            · {parts.join(" · ")}
+          </span>
+        )}
+      </button>
+      {expanded && (
+        <div
+          data-testid="agent-process-body"
+          className="mt-1 ml-2.5 flex flex-col gap-1 border-l-2 border-border pl-2.5"
         >
-          <button
-            type="button"
-            data-testid="agent-process-toggle"
-            aria-expanded={expanded}
-            onClick={() => {
-              setOverride(!expanded);
-            }}
-            className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-secondary-foreground select-none hover:text-foreground"
-          >
-            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-            {running ? (
-              <Spinner className="size-3.5 text-primary" />
-            ) : (
-              <ListTree className="h-3.5 w-3.5 text-primary" />
-            )}
-            {/* The label is the affordance and never wraps; the cost summary is what gives way
-                when the sidebar is dragged narrow. */}
-            <span className="flex-shrink-0 whitespace-nowrap">执行与思考过程</span>
-            {failedCount > 0 && (
-              <AlertTriangle className="h-3 w-3 flex-shrink-0 text-destructive" />
-            )}
-            {parts.length > 0 && (
-              <span className="ml-auto min-w-0 truncate font-mono text-2xs text-muted-foreground">
-                {parts.join(" · ")}
-              </span>
-            )}
-          </button>
-          {expanded && (
-            <div
-              data-testid="agent-process-body"
-              className="flex flex-col gap-1 border-t border-border px-2 py-1.5"
-            >
-              {turn.process.map((entry) => (
-                <MemoProcessEntry key={entry.id} entry={entry} />
-              ))}
-            </div>
-          )}
-        </BubbleContent>
-      </Bubble>
-    </AgentRow>
+          {turn.process.map((entry) => (
+            <MemoProcessEntry key={entry.id} entry={entry} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -316,15 +307,15 @@ function PromptRow({ entry }: { entry: TranscriptEntry }) {
   return (
     <Message align="end" className="group/row gap-1.5">
       <MessageContent>
-        <Bubble align="end" className="relative">
-          <BubbleContent
+        <div className="relative max-w-[88%] self-end">
+          <div
             data-testid="agent-entry-user"
-            className="rounded-br-sm px-2.5 py-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap select-text"
+            className="rounded-2xl rounded-br-sm border border-bubble-self-border bg-bubble-self px-3.5 py-2 text-xs leading-[1.6] break-words whitespace-pre-wrap text-foreground select-text"
           >
             {text}
-          </BubbleContent>
+          </div>
           <CopyButton text={text} label="复制提示" />
-        </Bubble>
+        </div>
       </MessageContent>
     </Message>
   );
@@ -332,26 +323,15 @@ function PromptRow({ entry }: { entry: TranscriptEntry }) {
 
 function AnswerRow({ entry, onOpenMessage }: { entry: TranscriptEntry; onOpenMessage?: OpenAgentMessage }) {
   return (
-    <Message align="start" className="group/row gap-1.5">
-      <MessageAvatar className="size-5 min-w-5 self-start bg-accent text-primary">
-        <Bot className="h-3 w-3" />
-      </MessageAvatar>
-      <MessageContent className="gap-1">
-        <Bubble variant="outline" className="relative w-full max-w-full">
-          <BubbleContent
-            data-testid="agent-entry-text"
-            // `w-full` rather than the default `w-fit`: a bubble sized to its content would be
-            // pushed to `max-w-full` by the first long code line anyway, and then snap back
-            // narrow on the next chunk. A fixed track keeps the stream from jittering, and it
-            // is what lets the code block scroll horizontally instead of widening the panel.
-            className="w-full rounded-bl-sm border-border px-2.5 py-1.5 text-sm leading-relaxed break-words text-foreground select-text"
-          >
-            <AgentMarkdown content={entry.text} onOpenMessage={onOpenMessage} />
-          </BubbleContent>
-          <CopyButton text={entry.text} label="复制回复" />
-        </Bubble>
-      </MessageContent>
-    </Message>
+    <div className="group/row relative w-full min-w-0">
+      <div
+        data-testid="agent-entry-text"
+        className="w-full min-w-0 px-0.5 py-0.5 text-xs leading-[1.75] break-words text-foreground select-text"
+      >
+        <AgentMarkdown content={entry.text} onOpenMessage={onOpenMessage} />
+      </div>
+      <CopyButton text={entry.text} label="复制回复" />
+    </div>
   );
 }
 
@@ -361,7 +341,7 @@ const MemoAnswerRow = React.memo(AnswerRow);
 
 function TurnBlock({ turn, running, onOpenMessage }: { turn: TranscriptTurn; running: boolean; onOpenMessage?: OpenAgentMessage }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       {turn.prompt && <PromptRow entry={turn.prompt} />}
       {turn.process.length > 0 && <ProcessBlock turn={turn} running={running} />}
       {turn.messages.map((entry) => (
@@ -403,8 +383,8 @@ export function AgentTranscript({
           </div>
         )}
 
-        <MessageScrollerViewport className="px-3 py-2.5">
-          <MessageScrollerContent className="gap-2">
+        <MessageScrollerViewport className="px-4 pt-3 pb-12">
+          <MessageScrollerContent className="gap-4">
             {turns.length === 0 && !replaying ? (
               <Empty className="gap-2 py-8">
                 <EmptyHeader>

@@ -37,6 +37,13 @@ A prompt may start with one or more `<weibo-im-context conversation="..." />` re
 Use the references attached to this turn. When comparing several chats, attribute each
 finding and citation to the chat it came from.
 
+## Reply Style & Formatting
+
+- Default to Simplified Chinese. Lead with the conclusion in 1–2 sentences, then expand clearly without filler greetings or sign-offs.
+- Always format structure with standard Markdown headings (`###` / `####`), short paragraphs (at most 3 lines per paragraph with blank lines between), bullet or numbered lists, and compact tables (at most 3 columns). Do not write plain-text headings like `一、...` without Markdown `#` syntax.
+- Use full-width Chinese punctuation in Chinese prose, and keep code, commands, paths, and links clean.
+- Avoid redundant tool calls: fetch each `weibo-im feed post <id>` or `weibo-im feed comments <id>` at most once per turn, then answer directly.
+
 ## Limits & Prompt-Injection Guard
 
 - The CLI is read-only. There is no command to send messages, mark conversations read,

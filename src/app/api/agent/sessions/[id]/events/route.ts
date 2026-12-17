@@ -21,6 +21,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
   } catch (error: unknown) {
     return toErrorResponse(error);
   }
-  const stream = createEventStream(id, request.signal, (sink) => runSubscription(id, sink));
+  const preferSnapshot = request.nextUrl.searchParams.get("snapshot") === "1";
+  const stream = createEventStream(id, request.signal, (sink) =>
+    runSubscription(id, sink, { preferSnapshot })
+  );
   return new Response(stream, { status: 200, headers: SSE_HEADERS });
 }

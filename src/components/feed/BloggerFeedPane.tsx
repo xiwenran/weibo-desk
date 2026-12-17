@@ -40,6 +40,9 @@ interface BloggerFeedPaneProps {
   searchQuery: string;
   error: string | null;
   activeDiscussionPostId: string | null;
+  needsLogin?: boolean;
+  loginPending?: boolean;
+  onLogin?: () => void;
   sidebarCollapsed?: boolean;
   agentOpen?: boolean;
   onExpandSidebar?: () => void;
@@ -60,7 +63,7 @@ interface CommentState {
   loaded: boolean;
 }
 
-const URL_PATTERN = /(https?:\/\/[^\s<>()[\]"'，。！？；：、]+)/g;
+const URL_PATTERN = /(https?:\/\/[^\s<>()[\]"'，。！？；：、（）【】「」『』《》]+)/g;
 
 function proxyFeedImage(url: string): string {
   return `/api/avatar?url=${encodeURIComponent(url)}`;
@@ -250,6 +253,9 @@ export function BloggerFeedPane({
   searchQuery,
   error,
   activeDiscussionPostId,
+  needsLogin = false,
+  loginPending = false,
+  onLogin,
   sidebarCollapsed,
   agentOpen,
   onExpandSidebar,
@@ -431,9 +437,24 @@ export function BloggerFeedPane({
           </div>
         ) : posts.length === 0 ? (
           <div className="mx-auto max-w-md py-16 text-center text-xs leading-relaxed text-muted-foreground">
-            {searchQuery
-              ? "没有匹配该关键词的缓存微博。"
-              : "还没有动态记录。先在左侧添加博主或点击右上角「手动刷新」。"}
+            {needsLogin && onLogin ? (
+              <div className="flex flex-col items-center gap-3">
+                <p>尚未登录微博，或登录态已过期。登录后即可拉取关注博主动态与私信群聊。</p>
+                <Button type="button" size="sm" disabled={loginPending} onClick={onLogin}>
+                  {loginPending ? (
+                    <>
+                      <Spinner className="size-3.5" /> 正在打开登录窗口…
+                    </>
+                  ) : (
+                    "登录微博"
+                  )}
+                </Button>
+              </div>
+            ) : searchQuery ? (
+              "没有匹配该关键词的缓存微博。"
+            ) : (
+              "还没有动态记录。先在左侧添加博主或点击右上角「手动刷新」。"
+            )}
           </div>
         ) : (
           <div className="mx-auto max-w-3xl space-y-3 pb-8">

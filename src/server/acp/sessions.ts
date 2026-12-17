@@ -56,6 +56,11 @@ import {
   type ProcessHooks,
 } from "./process";
 import type { EventSink } from "./sse";
+import {
+  deleteTranscriptSnapshot,
+  readTranscriptSnapshot,
+  writeTranscriptSnapshot,
+} from "./transcript-cache";
 
 /**
  * Session orchestration: ties the process manager to the `agent_sessions` index and exposes
@@ -64,6 +69,42 @@ import type { EventSink } from "./sse";
  */
 
 const TITLE_LENGTH = 80;
+/** Per-session user prompts keyed by turnId so persisted snapshots preserve user questions. */
+const sessionTurnPrompts = new Map<string, Map<string, string>>();
+
+function rememberTurnPrompt(sessionId: string, turnId: string, text: string): void {
+  let map = sessionTurnPrompts.get(sessionId);
+  if (!map) {
+    map = new Map();
+    sessionTurnPrompts.set(sessionId, map);
+  }
+  map.set(turnId, text);
+}
+
+function persistProcessSnapshot(managed: ManagedProcess): void {
+  // Never overwrite a full on-disk transcript with a truncated tail after ring-buffer eviction.
+  if (managed.droppedEvents > 0) return;
+  const raw = managed.eventLog.toArray();
+  if (raw.length === 0) return;
+  const prompts = sessionTurnPrompts.get(managed.sessionId);
+  const events: AgentSessionEvent[] = [];
+  for (const event of raw) {
+    if (event.type === "turn_start" && prompts?.has(event.turnId)) {
+      const text = prompts.get(event.turnId)!;
+      events.push({
+        type: "update",
+        sessionId: managed.sessionId,
+        turnId: event.turnId,
+        update: {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text },
+        },
+      });
+    }
+    events.push(event);
+  }
+  writeTranscriptSnapshot(managed.sessionId, events);
+}
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
@@ -84,11 +125,13 @@ const indexHooks: ProcessHooks = {
     if (managed.state === "ready") recordCurrentConfig(managed);
   },
   onExited(managed) {
+    sessionTurnPrompts.delete(managed.sessionId);
     // A session that never received a prompt has nothing to load later; drop it with the
     // process, whatever ended the process.
     const record = getAgentSession(managed.sessionId);
     if (record && record.promptCount === 0) {
       deleteAgentSession(record.id);
+      deleteTranscriptSnapshot(record.id);
     }
   },
 };
@@ -201,6 +244,7 @@ export function acquireProcess(record: AgentSessionRecord): ManagedProcess {
       }
       markReady(managed);
       recordCurrentConfig(managed);
+      persistProcessSnapshot(managed);
     } catch (error: unknown) {
       const failure = toAcpError(managed, error, "session.load");
       retireProcess(managed, "failed");
@@ -316,6 +360,7 @@ export async function promptSession(id: string, input: PromptRequest): Promise<{
   const turnId = randomUUID();
 
   beginTurn(managed, turnId);
+  rememberTurnPrompt(id, turnId, input.text);
   updateAgentSession(id, {
     promptCount: record.promptCount + 1,
     conversationKey: effectiveKey,
@@ -330,9 +375,11 @@ async function runTurn(managed: ManagedProcess, turnId: string, text: string): P
   try {
     const response = await sendPrompt(managed, text);
     endTurn(managed, turnId, response.stopReason, response.usage ?? null);
+    persistProcessSnapshot(managed);
   } catch (error: unknown) {
     // A dead process reports itself through the exit path; anything else is a failed turn.
     if (managed.state === "exited" || managed.connectionClosed) {
+      persistProcessSnapshot(managed);
       return;
     }
     const failure = toAcpError(managed, error, "session.prompt");
@@ -344,6 +391,7 @@ async function runTurn(managed: ManagedProcess, turnId: string, text: string): P
       message: failure.message,
     });
     endTurn(managed, turnId, "error", null);
+    persistProcessSnapshot(managed);
   }
 }
 
@@ -405,21 +453,31 @@ export async function closeSession(id: string): Promise<void> {
     await waitForExit(managed);
   }
   deleteAgentSession(id);
+  sessionTurnPrompts.delete(id);
+  deleteTranscriptSnapshot(id);
 }
 
 /**
  * Subscription protocol: `replay_start`, every logged event (or the `session/load` replay as
  * it arrives), `replay_end`, then live events until the process or the subscriber goes away.
+ * When `preferSnapshot` is set and no live process is running, replays the persisted snapshot
+ * immediately without cold-starting the adapter; sending a new prompt wakes it on demand.
  */
-export async function runSubscription(id: string, sink: EventSink): Promise<void> {
+export async function runSubscription(
+  id: string,
+  sink: EventSink,
+  options?: { preferSnapshot?: boolean }
+): Promise<void> {
   const record = getAgentSession(id);
   if (!record) {
     sink.send({ type: "session_error", sessionId: id, code: "SESSION_NOT_FOUND", message: "Agent session not found" });
     sink.close();
     return;
   }
-  if (!getLiveProcess(id) && record.promptCount === 0) {
+  const liveProcess = getLiveProcess(id);
+  if (!liveProcess && record.promptCount === 0) {
     deleteAgentSession(id);
+    deleteTranscriptSnapshot(id);
     sink.send({
       type: "session_error",
       sessionId: id,
@@ -428,6 +486,28 @@ export async function runSubscription(id: string, sink: EventSink): Promise<void
     });
     sink.close();
     return;
+  }
+
+  if (options?.preferSnapshot && !liveProcess) {
+    const snapshot = readTranscriptSnapshot(id);
+    if (snapshot && snapshot.length > 0) {
+      sink.send({ type: "replay_start", sessionId: id });
+      for (const event of snapshot) {
+        if (sink.closed) return;
+        sink.send(event);
+      }
+      if (!sink.closed) {
+        sink.send({ type: "replay_end", sessionId: id });
+        sink.send({
+          type: "session_error",
+          sessionId: id,
+          code: "PROCESS_IDLE",
+          message: "",
+        });
+        sink.close();
+      }
+      return;
+    }
   }
 
   let managed: ManagedProcess;

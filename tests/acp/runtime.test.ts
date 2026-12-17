@@ -469,6 +469,38 @@ describe("ACP runtime against the fake agent", () => {
     expect(end).toMatchObject({ turnId, stopReason: "end_turn" });
   });
 
+  it("replays persisted transcript snapshot without spawning an adapter when preferSnapshot is enabled", async () => {
+    harness = setupAcpHarness();
+    const { session } = await createSession({ agentId: "custom-claude" });
+    await promptSession(session.id, { text: "fast history check" });
+    const first = getLiveProcess(session.id)!;
+    await waitUntil(() => first.turn === null, 5000, "turn end");
+    retireProcess(first, "closed");
+    await waitForExit(first);
+    expect(getLiveProcess(session.id)).toBeNull();
+
+    const snapshotPath = path.join(harness.dataDir, "agent-transcripts", `${session.id}.json`);
+    expect(fs.existsSync(snapshotPath)).toBe(true);
+
+    const sink = createMemorySink();
+    await runSubscription(session.id, sink.sink, { preferSnapshot: true });
+    expect(getLiveProcess(session.id)).toBeNull();
+    expect(sink.events[0]).toMatchObject({ type: "replay_start", sessionId: session.id });
+    const userMsg = sink.events.find(
+      (event) => event.type === "update" && event.update.sessionUpdate === "user_message_chunk"
+    );
+    const agentMsg = sink.events.find(
+      (event) => event.type === "update" && event.update.sessionUpdate === "agent_message_chunk"
+    );
+    expect(userMsg ? updateText(userMsg) : null).toBe("fast history check");
+    expect(agentMsg ? updateText(agentMsg) : null).toBe("echo: fast history check");
+    expect(sink.events.some((event) => event.type === "replay_end")).toBe(true);
+    expect(sink.events.at(-1)).toMatchObject({ type: "session_error", code: "PROCESS_IDLE" });
+
+    await closeSession(session.id);
+    expect(fs.existsSync(snapshotPath)).toBe(false);
+  });
+
   it("restores saved model then effort after process-local selections and tolerates retired choices", async () => {
     harness = setupAcpHarness({ fakeEnv: { FAKE_ACP_CONFIG_EPHEMERAL: "1" } });
     const { session } = await createSession({ agentId: "custom-codex" });
