@@ -395,14 +395,14 @@ test.describe("Agent sidebar acceptance with the fake ACP agent", () => {
 
   test("AGT-07: the model switcher reaches the agent and the panel collapses", async ({ page }) => {
     await openPanel(page);
-    await expect(page.getByTestId("agent-draft-model-select")).toContainText("跟随 Agent 默认", { timeout: AGENT_TIMEOUT });
+    await expect(page.getByTestId("agent-draft-model-select")).toContainText("Fast 1", { timeout: AGENT_TIMEOUT });
     const draftOptions = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/agent/agents/custom-claude/options");
     await chooseOption(page, "agent-draft-model-select", "Smart · Smart 1");
     expect((await draftOptions).ok()).toBe(true);
     const draftEffort = page.getByTestId("agent-draft-effort-select");
     await expect(draftEffort).toHaveAccessibleName("推理强度");
     await draftEffort.click();
-    await expect(page.getByRole("option")).toHaveText(["跟随 Agent 默认", "medium", "high", "max"]);
+    await expect(page.getByRole("option")).toHaveText(["跟随默认 · medium", "medium", "high", "max"]);
     await page.getByRole("option", { name: "max", exact: true }).click();
 
     await send(page, "Check model choices");

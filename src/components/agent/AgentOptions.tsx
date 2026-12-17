@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
-import { Settings2 } from "lucide-react";
+import { useMemo, type ReactNode } from "react";
+import { Gauge, Settings2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
@@ -20,6 +20,8 @@ function ConfigSelect({
   value,
   defaultAllowed = false,
   label,
+  icon,
+  valueClassName = "max-w-32",
   onChange,
   testId,
 }: {
@@ -28,19 +30,32 @@ function ConfigSelect({
   value: string | null;
   defaultAllowed?: boolean;
   label?: string;
+  icon?: ReactNode;
+  valueClassName?: string;
   onChange(value: string | null): void;
   testId?: string;
 }) {
+  const defaultChoiceName = useMemo(() => {
+    if (typeof option.currentValue !== "string") return null;
+    const match = option.options?.find((choice) => choice.value === option.currentValue);
+    return match?.name ?? option.currentValue;
+  }, [option.currentValue, option.options]);
+
   const items = useMemo(() => {
     const labels = Object.fromEntries((option.options ?? []).map(({ value, group, name }) => [
       value,
       group ? `${group} · ${name}` : name,
     ]));
-    if (defaultAllowed) labels[FOLLOW_AGENT] = "跟随 Agent 默认";
+    if (defaultAllowed) labels[FOLLOW_AGENT] = defaultChoiceName ?? "默认";
     if (value && !Object.hasOwn(labels, value)) labels[value] = `${value}（当前不可用）`;
     return labels;
-  }, [defaultAllowed, option.options, value]);
+  }, [defaultAllowed, defaultChoiceName, option.options, value]);
+
   const hasCurrentChoice = option.options?.some((choice) => choice.value === value);
+  const isFollowingDefault = defaultAllowed && value === null;
+  const triggerTitle = label
+    ? `${label}：${isFollowingDefault ? `默认${defaultChoiceName ? `（${defaultChoiceName}）` : ""}` : (value ? items[value] : option.name)}`
+    : option.name;
 
   return (
     <Select
@@ -54,18 +69,26 @@ function ConfigSelect({
     >
       <SelectTrigger
         data-testid={testId}
-        title={label ?? option.name}
+        title={triggerTitle}
         aria-label={label ?? option.name}
-        className="w-auto max-w-full min-w-0 gap-1 border-transparent bg-secondary px-1.5 text-xs"
+        className={`h-6 w-auto max-w-full min-w-0 gap-1 rounded-md border-transparent px-1.5 text-3xs transition-colors [&_svg:not([class*='size-'])]:size-3 ${
+          isFollowingDefault
+            ? "bg-transparent text-muted-foreground hover:bg-secondary/75 hover:text-foreground"
+            : "bg-secondary/55 font-medium text-foreground hover:bg-secondary/90"
+        }`}
       >
-        {label && <span className="shrink-0 text-muted-foreground">{label}</span>}
-        <SelectValue placeholder={option.name} className="max-w-36" />
+        {icon}
+        <SelectValue placeholder={option.name} className={valueClassName} />
       </SelectTrigger>
-      <SelectContent>
-        {defaultAllowed && <SelectItem value={FOLLOW_AGENT}>跟随 Agent 默认</SelectItem>}
-        {value && !hasCurrentChoice && <SelectItem value={value} disabled>{items[value]}</SelectItem>}
+      <SelectContent className="min-w-36">
+        {defaultAllowed && (
+          <SelectItem value={FOLLOW_AGENT} className="text-2xs">
+            {defaultChoiceName ? `跟随默认 · ${defaultChoiceName}` : "跟随默认"}
+          </SelectItem>
+        )}
+        {value && !hasCurrentChoice && <SelectItem value={value} disabled className="text-2xs">{items[value]}</SelectItem>}
         {option.options?.map((choice) => (
-          <SelectItem key={choice.value} value={choice.value}>{items[choice.value]}</SelectItem>
+          <SelectItem key={choice.value} value={choice.value} className="text-2xs">{items[choice.value]}</SelectItem>
         ))}
       </SelectContent>
     </Select>
@@ -101,7 +124,7 @@ export function AgentOptions({
   return (
     <>
       {view ? (
-        <span className="max-w-28 truncate px-1 text-xs text-muted-foreground">
+        <span className="inline-flex h-6 max-w-36 items-center truncate rounded-md bg-secondary/60 px-2 text-3xs font-medium text-muted-foreground">
           {activeAgentName}
         </span>
       ) : (
@@ -116,15 +139,15 @@ export function AgentOptions({
           }}
         >
           <SelectTrigger
-            className="w-auto max-w-32 min-w-0 border-transparent bg-secondary px-1.5 text-xs"
+            className="h-6 w-auto max-w-36 min-w-0 gap-1 rounded-md border-transparent bg-secondary/80 px-1.5 text-3xs font-medium text-foreground hover:bg-secondary [&_svg:not([class*='size-'])]:size-3"
             aria-label="选择 Agent"
             data-testid="agent-select"
           >
             <SelectValue placeholder={loading ? "正在检查 Agent" : agents.length ? "选择 Agent" : "未安装 ACP Agent"} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="min-w-36">
             {agents.map((agent) => (
-              <SelectItem key={agent.id} value={agent.id} disabled={!agent.available} data-testid={`agent-choice-${agent.id}`}>
+              <SelectItem key={agent.id} value={agent.id} disabled={!agent.available} data-testid={`agent-choice-${agent.id}`} className="text-2xs">
                 <span>{agent.name}</span>
                 {!agent.available && <small className="ml-1 text-muted-foreground">{agent.reasonCode === "AUTH_REQUIRED" ? "需要登录" : agent.reason ?? "不可用"}</small>}
               </SelectItem>
@@ -133,8 +156,8 @@ export function AgentOptions({
         </Select>
       )}
       {!view && draftAgentOptionsLoading && !model && !effort && (
-        <span role="status" className="flex items-center gap-1 px-1 text-xs text-muted-foreground" data-testid="agent-draft-agent-options-loading">
-          <Spinner className="size-3" /> 正在读取模型选项
+        <span role="status" className="inline-flex h-6 items-center gap-1 px-1.5 text-3xs text-muted-foreground" data-testid="agent-draft-agent-options-loading">
+          <Spinner className="size-3" /> 读取模型中
         </span>
       )}
       {model && (
@@ -144,13 +167,15 @@ export function AgentOptions({
           value={view ? selectValue(model) : draft.model}
           defaultAllowed={!view}
           label="模型"
+          icon={<Sparkles className="size-3 shrink-0 text-muted-foreground/80" aria-hidden />}
+          valueClassName="max-w-32"
           onChange={(value) => view ? setChoice(model, value) : onDraftChange({ model: value, effort: null })}
           testId={view ? "agent-model-select" : "agent-draft-model-select"}
         />
       )}
       {!view && draftOptionsLoading && (
-        <span role="status" className="flex items-center gap-1 px-1 text-xs text-muted-foreground" data-testid="agent-draft-options-loading">
-          <Spinner className="size-3" /> 正在读取推理强度
+        <span role="status" className="inline-flex h-6 items-center gap-1 px-1.5 text-3xs text-muted-foreground" data-testid="agent-draft-options-loading">
+          <Spinner className="size-3" /> 读取思考档
         </span>
       )}
       {effort && effort.options?.length ? (
@@ -160,14 +185,16 @@ export function AgentOptions({
           value={view ? selectValue(effort) : draft.effort}
           defaultAllowed={!view}
           label="推理强度"
+          icon={<Gauge className="size-3 shrink-0 text-muted-foreground/80" aria-hidden />}
+          valueClassName="max-w-20"
           onChange={(value) => view ? setChoice(effort, value) : onDraftChange({ effort: value })}
           testId={view ? "agent-effort-select" : "agent-draft-effort-select"}
         />
       ) : null}
       {view && other && other.length > 0 && (
         <Dialog>
-          <DialogTrigger render={<Button type="button" size="xs" variant="ghost" />}>
-            <Settings2 className="size-3.5" aria-hidden /> 会话设置
+          <DialogTrigger render={<Button type="button" size="xs" variant="ghost" className="h-6 px-1.5 text-3xs text-muted-foreground" />}>
+            <Settings2 className="size-3" aria-hidden /> 设置
           </DialogTrigger>
           <DialogContent className="max-h-[85dvh] overflow-auto">
             <DialogHeader>
@@ -201,8 +228,8 @@ export function AgentOptions({
         </Dialog>
       )}
       {view?.configPending && (
-        <span role="status" className="flex items-center gap-1 px-1 text-xs text-muted-foreground">
-          <Spinner className="size-3" /> 正在应用设置
+        <span role="status" className="inline-flex h-6 items-center gap-1 px-1.5 text-3xs text-muted-foreground">
+          <Spinner className="size-3" /> 应用中
         </span>
       )}
     </>

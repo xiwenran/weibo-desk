@@ -143,8 +143,8 @@ export function AgentComposer({
           onKeyDown={handleKeyDown}
           className="block max-h-36 min-h-[60px] w-full resize-none bg-transparent px-2.5 pt-2 pb-1 text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <div className="flex items-center justify-between gap-2 px-1.5 pt-1 pb-0.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="flex items-end justify-between gap-1.5 border-t border-border/45 px-1.5 pt-1.5 pb-0.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1">
             {options}
             <span className="sr-only">{externalAction}</span>
           </div>
