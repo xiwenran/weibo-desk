@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { requireAgentRequestOrigin } from "@/server/acp/validation";
 import { getServerSession } from "@/server/weibo/session";
 import { InvalidParamsError } from "@/server/weibo/errors";
 import { jsonResponse, toErrorResponse } from "@/server/weibo/http";
@@ -27,6 +28,8 @@ interface ExportRequestBody {
 interface SettingsPatchBody {
   notesRoot?: string;
   lastTargetDir?: string;
+  agentReadEnabled?: boolean;
+  readExcludedDirs?: string[];
 }
 
 export async function GET(request: NextRequest) {
@@ -38,6 +41,8 @@ export async function GET(request: NextRequest) {
       notesRoot: settings.notesRoot,
       displayRoot: formatDisplayPath(settings.notesRoot),
       lastTargetDir: settings.lastTargetDir,
+      agentReadEnabled: settings.agentReadEnabled,
+      readExcludedDirs: settings.readExcludedDirs,
       targets: listObsidianTargetDirs(settings.notesRoot),
     });
   } catch (error) {
@@ -47,6 +52,7 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
+    requireAgentRequestOrigin(request);
     const body = (await request.json().catch(() => null)) as SettingsPatchBody | null;
     if (!body || typeof body !== "object") {
       throw new InvalidParamsError("无效的配置请求体。");
@@ -54,12 +60,16 @@ export async function PATCH(request: NextRequest) {
     const saved = saveNotesExportSettings({
       notesRoot: typeof body.notesRoot === "string" ? body.notesRoot : undefined,
       lastTargetDir: typeof body.lastTargetDir === "string" ? body.lastTargetDir : undefined,
+      agentReadEnabled: typeof body.agentReadEnabled === "boolean" ? body.agentReadEnabled : undefined,
+      readExcludedDirs: Array.isArray(body.readExcludedDirs) ? body.readExcludedDirs : undefined,
     });
     return jsonResponse({
       ok: true,
       notesRoot: saved.notesRoot,
       displayRoot: formatDisplayPath(saved.notesRoot),
       lastTargetDir: saved.lastTargetDir,
+      agentReadEnabled: saved.agentReadEnabled,
+      readExcludedDirs: saved.readExcludedDirs,
       targets: listObsidianTargetDirs(saved.notesRoot),
     });
   } catch (error) {
@@ -73,6 +83,7 @@ export async function PATCH(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
+    requireAgentRequestOrigin(request);
     const body = (await request.json().catch(() => null)) as ExportRequestBody | null;
     if (!body || typeof body !== "object") {
       throw new InvalidParamsError("无效的导出请求体。");

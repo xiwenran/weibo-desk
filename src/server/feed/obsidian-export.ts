@@ -25,6 +25,68 @@ export interface ObsidianTargetOption {
 export interface NotesExportSettings {
   notesRoot: string;
   lastTargetDir: string;
+  agentReadEnabled: boolean;
+  readExcludedDirs: string[];
+}
+
+const MAX_EXCLUDED_DIRS = 50;
+
+export function normalizeReadExcludedDirs(raw: unknown): string[] {
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[\n,，]+/)
+      : [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of items) {
+    if (typeof item !== "string") continue;
+    const cleaned = item
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+    if (!cleaned || cleaned === ".") continue;
+    const segments = cleaned.split("/");
+    if (
+      segments.some(
+        (seg) =>
+          seg.length === 0 ||
+          seg === "." ||
+          seg === ".." ||
+          seg.startsWith(".") ||
+          seg.includes("\0")
+      )
+    ) {
+      throw new InvalidParamsError("排除目录路径不合法（禁止包含 .. 或隐藏目录）。");
+    }
+    const canonical = segments.join("/");
+    const dedupKey = canonical.toLowerCase();
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    normalized.push(canonical);
+    if (normalized.length >= MAX_EXCLUDED_DIRS) break;
+  }
+  return normalized;
+}
+
+export function isExcludedRelativePath(
+  relativePosixPath: string,
+  excludedDirs: readonly string[]
+): boolean {
+  if (excludedDirs.length === 0) return false;
+  const cleaned = relativePosixPath
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+  if (!cleaned) return false;
+  const lower = cleaned.toLowerCase();
+  for (const dir of excludedDirs) {
+    const lowerDir = dir.toLowerCase();
+    if (lower === lowerDir || lower.startsWith(`${lowerDir}/`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function defaultSettingsFilePath(): string {
@@ -86,6 +148,16 @@ function readPersistedSettings(settingsFile?: string): Partial<NotesExportSettin
     if (typeof parsed.lastTargetDir === "string") {
       out.lastTargetDir = parsed.lastTargetDir.trim();
     }
+    if (typeof parsed.agentReadEnabled === "boolean") {
+      out.agentReadEnabled = parsed.agentReadEnabled;
+    }
+    if (Array.isArray(parsed.readExcludedDirs)) {
+      try {
+        out.readExcludedDirs = normalizeReadExcludedDirs(parsed.readExcludedDirs);
+      } catch {
+        out.readExcludedDirs = [];
+      }
+    }
     return out;
   } catch {
     return {};
@@ -139,11 +211,22 @@ export function loadNotesExportSettings(
     }
   }
 
-  return { notesRoot, lastTargetDir };
+  const agentReadEnabled =
+    typeof persisted.agentReadEnabled === "boolean" ? persisted.agentReadEnabled : true;
+  const readExcludedDirs = Array.isArray(persisted.readExcludedDirs)
+    ? persisted.readExcludedDirs
+    : [];
+
+  return { notesRoot, lastTargetDir, agentReadEnabled, readExcludedDirs };
 }
 
 export function saveNotesExportSettings(
-  patch: { notesRoot?: string; lastTargetDir?: string },
+  patch: {
+    notesRoot?: string;
+    lastTargetDir?: string;
+    agentReadEnabled?: boolean;
+    readExcludedDirs?: string[];
+  },
   settingsFile?: string
 ): NotesExportSettings {
   const current = loadNotesExportSettings(undefined, settingsFile);
@@ -155,7 +238,20 @@ export function saveNotesExportSettings(
   } else if (nextRoot !== current.notesRoot) {
     nextLastDir = "";
   }
-  const next: NotesExportSettings = { notesRoot: nextRoot, lastTargetDir: nextLastDir };
+  const nextReadEnabled =
+    typeof patch.agentReadEnabled === "boolean"
+      ? patch.agentReadEnabled
+      : current.agentReadEnabled;
+  const nextExcludedDirs =
+    patch.readExcludedDirs !== undefined
+      ? normalizeReadExcludedDirs(patch.readExcludedDirs)
+      : current.readExcludedDirs;
+  const next: NotesExportSettings = {
+    notesRoot: nextRoot,
+    lastTargetDir: nextLastDir,
+    agentReadEnabled: nextReadEnabled,
+    readExcludedDirs: nextExcludedDirs,
+  };
   writePersistedSettings(next, settingsFile);
   return next;
 }

@@ -93,6 +93,8 @@ export interface NotesTargetsResponse {
   notesRoot: string;
   displayRoot: string;
   lastTargetDir: string;
+  agentReadEnabled: boolean;
+  readExcludedDirs: string[];
   targets: Array<{ label: string; relativeDir: string }>;
 }
 
@@ -104,6 +106,16 @@ export async function updateNotesRoot(notesRoot: string): Promise<NotesTargetsRe
   return requestJson("/api/feed/export-obsidian", {
     method: "PATCH",
     body: JSON.stringify({ notesRoot }),
+  });
+}
+
+export async function updateNotesReadPolicy(patch: {
+  agentReadEnabled?: boolean;
+  readExcludedDirs?: string[];
+}): Promise<NotesTargetsResponse> {
+  return requestJson("/api/feed/export-obsidian", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
   });
 }
 

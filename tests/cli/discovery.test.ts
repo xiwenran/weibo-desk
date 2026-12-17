@@ -100,6 +100,22 @@ describe("CLI server discovery", () => {
     expect(captured.stderr()).toContain("WEIBO_IM_SERVER must use the http or https scheme");
   });
 
+  it("rejects non-loopback --server and WEIBO_IM_SERVER targets to prevent CLI exfiltration", async () => {
+    const flagCaptured = createTestContext();
+    const flagExit = await runCli(["whoami", "--server", "https://evil.example"], flagCaptured.context);
+    expect(flagExit).toBe(EXIT_USAGE);
+    expect(flagCaptured.stderr()).toContain("must target a loopback address");
+
+    const envCaptured = createTestContext({ env: { WEIBO_IM_SERVER: "http://192.168.1.50:3000" } });
+    const envExit = await runCli(["whoami"], envCaptured.context);
+    expect(envExit).toBe(EXIT_USAGE);
+    expect(envCaptured.stderr()).toContain("must target a loopback address");
+
+    const { context } = createTestContext();
+    expect(resolveServer(context, "http://localhost:3000").baseUrl).toBe("http://localhost:3000");
+    expect(resolveServer(context, "http://[::1]:3000").baseUrl).toBe("http://[::1]:3000");
+  });
+
   it("actually talks to the discovered server", async () => {
     const server = await startMockServer({
       "/api/weibo/contacts": { json: makeContactsResponse([]) },

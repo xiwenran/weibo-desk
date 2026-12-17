@@ -94,6 +94,15 @@ const markdownComponents: Components = {
   strong: function AgentMarkdownStrong({ className, children }) {
     return <strong className={cn("font-semibold", className)}>{children}</strong>;
   },
+  // Block automatic remote image loading inside agent output to prevent silent Markdown image exfiltration.
+  img: function AgentMarkdownBlockedImage({ alt }) {
+    const label = typeof alt === "string" && alt.trim().length > 0 ? alt.trim() : "外部图片";
+    return (
+      <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+        [已拦截外链图片：{label}]
+      </span>
+    );
+  },
 };
 
 // `remarkPlugins` replaces Streamdown's own list rather than extending it, so GFM (tables, task

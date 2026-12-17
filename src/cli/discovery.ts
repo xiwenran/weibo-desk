@@ -40,6 +40,8 @@ export function resolveServer(context: CliContext, serverFlag: string | undefine
   return { baseUrl: DEFAULT_SERVER_URL, source: "default" };
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
 function normalizeBaseUrl(rawValue: string, origin: string): string {
   let parsedUrl: URL;
   try {
@@ -49,6 +51,16 @@ function normalizeBaseUrl(rawValue: string, origin: string): string {
   }
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
     throw new UsageError(origin + " must use the http or https scheme");
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new UsageError(origin + " must not include credentials");
+  }
+  if (parsedUrl.search || parsedUrl.hash) {
+    throw new UsageError(origin + " must not include query parameters or fragments");
+  }
+  const host = parsedUrl.hostname.toLowerCase();
+  if (!LOOPBACK_HOSTS.has(host)) {
+    throw new UsageError(origin + " must target a loopback address (127.0.0.1, localhost, or [::1])");
   }
   return parsedUrl.origin + parsedUrl.pathname.replace(/\/+$/, "");
 }

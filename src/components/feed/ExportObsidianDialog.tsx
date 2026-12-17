@@ -5,7 +5,7 @@ import { BookMarked, FolderOpen, Sparkles, X } from "lucide-react";
 import type { ExportDiscussionEntry } from "@/server/feed/types";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { exportDiscussionToInbox, fetchObsidianTargets, updateNotesRoot } from "./api";
+import { exportDiscussionToInbox, fetchObsidianTargets, updateNotesReadPolicy, updateNotesRoot } from "./api";
 
 interface ExportObsidianDialogProps {
   open: boolean;
@@ -49,6 +49,9 @@ export function ExportObsidianDialog({
   const [editingRoot, setEditingRoot] = useState(false);
   const [rootDraft, setRootDraft] = useState("");
   const [savingRoot, setSavingRoot] = useState(false);
+  const [agentReadEnabled, setAgentReadEnabled] = useState(true);
+  const [excludedDirsDraft, setExcludedDirsDraft] = useState("");
+  const [savingReadPolicy, setSavingReadPolicy] = useState(false);
   const [targets, setTargets] = useState<Array<{ label: string; relativeDir: string }>>([
     { label: "笔记库根目录（直接保存）", relativeDir: "" },
   ]);
@@ -86,6 +89,8 @@ export function ExportObsidianDialog({
         setNotesRoot(res.notesRoot);
         setDisplayRoot(res.displayRoot);
         setRootDraft(res.displayRoot);
+        setAgentReadEnabled(res.agentReadEnabled !== false);
+        setExcludedDirsDraft((res.readExcludedDirs ?? []).join(", "));
         const nextTargets =
           res.targets.length > 0
             ? res.targets
@@ -117,6 +122,8 @@ export function ExportObsidianDialog({
       setNotesRoot(res.notesRoot);
       setDisplayRoot(res.displayRoot);
       setRootDraft(res.displayRoot);
+      setAgentReadEnabled(res.agentReadEnabled !== false);
+      setExcludedDirsDraft((res.readExcludedDirs ?? []).join(", "));
       const nextTargets =
         res.targets.length > 0
           ? res.targets
@@ -130,6 +137,40 @@ export function ExportObsidianDialog({
       setError(err instanceof Error ? err.message : "保存笔记库目录失败");
     } finally {
       setSavingRoot(false);
+    }
+  };
+
+  const handleToggleAgentRead = async (nextEnabled: boolean) => {
+    if (savingReadPolicy) return;
+    setSavingReadPolicy(true);
+    setError(null);
+    try {
+      const res = await updateNotesReadPolicy({ agentReadEnabled: nextEnabled });
+      setAgentReadEnabled(res.agentReadEnabled !== false);
+      setExcludedDirsDraft((res.readExcludedDirs ?? []).join(", "));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存只读权限设置失败");
+    } finally {
+      setSavingReadPolicy(false);
+    }
+  };
+
+  const handleSaveExcludedDirs = async () => {
+    if (savingReadPolicy) return;
+    setSavingReadPolicy(true);
+    setError(null);
+    try {
+      const dirs = excludedDirsDraft
+        .split(/[\n,，]+/)
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+      const res = await updateNotesReadPolicy({ readExcludedDirs: dirs });
+      setAgentReadEnabled(res.agentReadEnabled !== false);
+      setExcludedDirsDraft((res.readExcludedDirs ?? []).join(", "));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存排除目录失败");
+    } finally {
+      setSavingReadPolicy(false);
     }
   };
 
@@ -238,6 +279,41 @@ export function ExportObsidianDialog({
                   {displayRoot}
                 </div>
               )}
+
+              <div className="space-y-2 pt-1">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-2xs text-secondary-foreground">
+                  <input
+                    type="checkbox"
+                    checked={agentReadEnabled}
+                    disabled={savingReadPolicy}
+                    onChange={(e) => void handleToggleAgentRead(e.target.checked)}
+                    className="accent-primary"
+                  />
+                  允许侧栏 Agent 只读检索此笔记库（通过 weibo-im notes，禁止写文件）
+                </label>
+
+                {agentReadEnabled && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={excludedDirsDraft}
+                      onChange={(e) => setExcludedDirsDraft(e.target.value)}
+                      placeholder="排除只读的子目录（可选，逗号分隔，如：私密, 财务）"
+                      aria-label="排除只读的子目录"
+                      className="h-8 flex-1 rounded-lg bg-muted px-2.5 text-2xs text-foreground outline-none focus:ring-2 focus:ring-primary/35"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={savingReadPolicy}
+                      onClick={() => void handleSaveExcludedDirs()}
+                    >
+                      {savingReadPolicy ? <Spinner className="size-3" /> : "保存排除"}
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -4,7 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { AGENT_METHODS, CLIENT_METHODS, client, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import type * as acp from "@agentclientprotocol/sdk";
-import { formatDisplayPath, resolveNotesRoot } from "@/server/feed/obsidian-export";
+import { resolveNotesRoot } from "@/server/feed/obsidian-export";
 import { InvalidParamsError, sanitizeErrorMessage } from "@/server/weibo/errors";
 import type { AcpConfigOption, AgentSessionEvent } from "@/types/agent";
 import type { ResolvedAdapter } from "./adapters";
@@ -17,7 +17,7 @@ import {
   type CodexDiagnostic,
 } from "./codex-diagnostics";
 import { flattenConfigOptions, withCurrentMode } from "./config";
-import { buildChildEnvironment } from "./env";
+import { buildChildEnvironment, resolveAgentWorkspace } from "./env";
 import { BoundedEventLog } from "./event-log";
 import {
   AcpError,
@@ -305,48 +305,246 @@ function closeListeners(managed: ManagedProcess): void {
 // --- Client side of the protocol -----------------------------------------------------------
 
 const BLOCKED_TOOL_KINDS = new Set(["edit", "delete", "move"]);
-const BLOCKED_EXECUTE_PATTERNS: readonly RegExp[] = [
-  /obsidian/i,
-  /(?:^|[\s;|&])(?:rm|rmdir|mv|chmod|chown|git\s+(?:push|reset|clean|checkout)|sudo)\b/i,
-  /(?:^|[^0-9])>{1,2}\s*\S/,
-];
+const ALLOWED_WEIBO_CLI_SUBCOMMANDS = new Set([
+  "whoami",
+  "contacts",
+  "messages",
+  "search",
+  "feed",
+  "notes",
+  "help",
+]);
+const SHELL_FORBIDDEN_UNQUOTED = new Set([";", "&", "|", ">", "<", "`", "(", ")", "\n", "\r"]);
+const SENSITIVE_READ_PATTERN = /(?:^|[\\/])(?:\.ssh|\.env(?:\.[^\\/\s]+)?|\.aws|\.gnupg|id_rsa|id_ed25519|credentials|secrets)(?:$|[\\/])/i;
 
-function targetsConfiguredNotesRoot(rawText: string): boolean {
-  const lowered = rawText.toLowerCase();
-  try {
-    const notesRoot = resolveNotesRoot();
-    const displayRoot = formatDisplayPath(notesRoot);
-    const leafName = path.basename(notesRoot);
-    const candidates = [notesRoot, displayRoot, ...(leafName.length >= 4 ? [leafName] : [])];
-    return candidates.some((candidate) => candidate && lowered.includes(candidate.toLowerCase()));
-  } catch {
-    return false;
+function tokenizeSimpleShellCommand(command: string): string[] | null {
+  const trimmed = command.trim();
+  if (!trimmed || trimmed.includes("\0") || /[\r\n]/.test(trimmed)) return null;
+
+  const tokens: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let tokenStarted = false;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (inSingle) {
+      if (ch === "'") {
+        inSingle = false;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"') {
+        inDouble = false;
+        continue;
+      }
+      if (ch === "`" || (ch === "$" && (trimmed[i + 1] === "(" || trimmed[i + 1] === "{"))) {
+        return null;
+      }
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        current += trimmed[i + 1];
+        i += 1;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+
+    if (SHELL_FORBIDDEN_UNQUOTED.has(ch)) {
+      return null;
+    }
+    if (ch === "$" && (trimmed[i + 1] === "(" || trimmed[i + 1] === "{")) {
+      return null;
+    }
+    if (/\s/.test(ch)) {
+      if (tokenStarted) {
+        tokens.push(current);
+        current = "";
+        tokenStarted = false;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      tokenStarted = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      tokenStarted = true;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < trimmed.length) {
+      current += trimmed[i + 1];
+      i += 1;
+      tokenStarted = true;
+      continue;
+    }
+    current += ch;
+    tokenStarted = true;
   }
+
+  if (inSingle || inDouble) return null;
+  if (tokenStarted) tokens.push(current);
+  return tokens.length > 0 ? tokens : null;
+}
+
+function extractExecuteCommand(toolCall: acp.ToolCallUpdate): string | null {
+  const raw = toolCall.rawInput;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return raw.trim();
+  }
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    for (const key of ["command", "cmd", "CommandLine", "commandLine"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        return value.trim();
+      }
+    }
+    if (Array.isArray(record.args) && record.args.every((item) => typeof item === "string")) {
+      return (record.args as string[]).join(" ").trim() || null;
+    }
+  }
+  const title = toolCall.title?.trim();
+  if (!title) return null;
+  const withoutPrefix = title.replace(/^run\s+/i, "").trim();
+  const unwrapped =
+    withoutPrefix.startsWith("`") && withoutPrefix.endsWith("`") && withoutPrefix.length >= 2
+      ? withoutPrefix.slice(1, -1).trim()
+      : withoutPrefix;
+  return unwrapped || null;
 }
 
 /**
- * Guardrail for Weibo Desk: reject file-mutation tool requests and execute requests that target
- * the configured notes vault or destructive shell operations before they reach interactive approval.
+ * Fail-closed allowlist for sidebar execute requests: only a single read-only `weibo-im` CLI
+ * invocation (without `--server`, env assignments, pipes, redirections, or `image`/`watch`) is allowed.
+ */
+export function isAllowedReadOnlyWeiboCli(command: string): boolean {
+  const tokens = tokenizeSimpleShellCommand(command);
+  if (!tokens || tokens.length < 2) return false;
+
+  const executable = tokens[0];
+  if (executable.includes("=") || executable.includes("..")) return false;
+  const normalizedExec = executable.replace(/\\/g, "/");
+  const baseName = normalizedExec.split("/").pop()?.toLowerCase() ?? "";
+  if (baseName !== "weibo-im" && baseName !== "weibo-im.exe" && baseName !== "weibo-im.cmd") {
+    return false;
+  }
+
+  for (let i = 1; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === "--server" || token.startsWith("--server=")) {
+      return false;
+    }
+  }
+
+  let subcommand: string | null = null;
+  for (let i = 1; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === "--json" || token === "--help" || token === "-h") {
+      if (tokens.length === 2 && (token === "--help" || token === "-h")) {
+        return true;
+      }
+      continue;
+    }
+    if (token.startsWith("-")) {
+      return false;
+    }
+    subcommand = token;
+    break;
+  }
+
+  return subcommand !== null && ALLOWED_WEIBO_CLI_SUBCOMMANDS.has(subcommand);
+}
+
+function extractReadPaths(toolCall: acp.ToolCallUpdate): string[] {
+  const paths: string[] = [];
+  if (Array.isArray(toolCall.locations)) {
+    for (const loc of toolCall.locations) {
+      if (loc && typeof loc.path === "string" && loc.path.trim().length > 0) {
+        paths.push(loc.path.trim());
+      }
+    }
+  }
+  const raw = toolCall.rawInput;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    paths.push(raw.trim());
+  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    for (const key of ["path", "Path", "file_path", "filePath", "target", "uri"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        paths.push(value.trim());
+      }
+    }
+  }
+  return paths;
+}
+
+function isPathInsideWorkspace(candidatePath: string, workspaceDir: string): boolean {
+  const trimmed = candidatePath.trim();
+  if (!trimmed || trimmed.includes("\0") || trimmed.startsWith("~")) return false;
+  if (SENSITIVE_READ_PATTERN.test(trimmed)) return false;
+  const resolvedWorkspace = path.resolve(workspaceDir);
+  const resolvedTarget = path.isAbsolute(trimmed)
+    ? path.resolve(trimmed)
+    : path.resolve(resolvedWorkspace, trimmed);
+  return resolvedTarget === resolvedWorkspace || resolvedTarget.startsWith(resolvedWorkspace + path.sep);
+}
+
+function blockedReadReason(toolCall: acp.ToolCallUpdate): string | null {
+  const workspaceDir = resolveAgentWorkspace();
+  const explicitPaths = extractReadPaths(toolCall);
+  if (explicitPaths.length > 0) {
+    for (const target of explicitPaths) {
+      if (!isPathInsideWorkspace(target, workspaceDir)) {
+        return "Weibo Desk 侧栏 Agent 禁止直接读取工作区以外的文件；如需查阅笔记库请使用只读命令 weibo-im notes";
+      }
+    }
+    return null;
+  }
+
+  const title = toolCall.title ?? "";
+  if (
+    SENSITIVE_READ_PATTERN.test(title) ||
+    /(?:^|\s)(?:~\/|\/etc\/|\/Users\/|\/home\/|\.\.[\\/])/.test(title)
+  ) {
+    return "Weibo Desk 侧栏 Agent 禁止直接读取工作区以外的文件；如需查阅笔记库请使用只读命令 weibo-im notes";
+  }
+  try {
+    const notesRoot = resolveNotesRoot();
+    if (notesRoot && title.toLowerCase().includes(notesRoot.toLowerCase())) {
+      return "Weibo Desk 侧栏 Agent 禁止直接读取工作区以外的文件；如需查阅笔记库请使用只读命令 weibo-im notes";
+    }
+  } catch {
+    // Ignore settings resolution errors for abstract titles.
+  }
+  return null;
+}
+
+/**
+ * Guardrail for Weibo Desk:
+ * - Always block file-mutation tools (`edit`, `delete`, `move`).
+ * - Default-deny `execute` requests except strict single read-only `weibo-im` CLI calls.
+ * - Restrict direct `read` tool calls to the isolated agent workspace (notes vault reads go through `weibo-im notes`).
+ * - Keep web search / fetch available for personal research as configured by the user.
  */
 export function blockedPermissionReason(toolCall: acp.ToolCallUpdate): string | null {
   if (toolCall.kind && BLOCKED_TOOL_KINDS.has(toolCall.kind)) {
     return `Weibo Desk 侧栏 Agent 仅限只读分析，已自动拦截写文件操作（${toolCall.kind}）`;
   }
+  if (toolCall.kind === "read") {
+    return blockedReadReason(toolCall);
+  }
   if (toolCall.kind === "execute") {
-    const rawText = [
-      toolCall.title ?? "",
-      toolCall.name ?? "",
-      typeof toolCall.rawInput === "string"
-        ? toolCall.rawInput
-        : toolCall.rawInput !== undefined
-          ? JSON.stringify(toolCall.rawInput)
-          : "",
-    ].join(" ");
-    if (
-      BLOCKED_EXECUTE_PATTERNS.some((pattern) => pattern.test(rawText)) ||
-      targetsConfiguredNotesRoot(rawText)
-    ) {
-      return "Weibo Desk 侧栏 Agent 禁止执行写入、删除或访问本地笔记库的命令，已自动拦截";
+    const command = extractExecuteCommand(toolCall);
+    if (!command || !isAllowedReadOnlyWeiboCli(command)) {
+      return "Weibo Desk 侧栏 Agent 仅允许执行只读 weibo-im 命令（whoami/contacts/messages/search/feed/notes），已自动拦截该终端命令";
     }
   }
   return null;

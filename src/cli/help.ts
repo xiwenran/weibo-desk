@@ -29,6 +29,7 @@ Commands:
   watch <key>             Stream newly arrived messages as NDJSON
   image <fid|url>         Download an image attachment through the app image proxy
   feed <subcommand>       Read followed bloggers and locally cached Weibo posts
+  notes <subcommand>      Read-only browse, search, and read notes in the configured notes vault
 
 Run "weibo-im <command> --help" for the options of a single command.
 
@@ -167,6 +168,24 @@ Subcommands:
   posts                   List locally cached posts (filter by --uid / --search / --limit)
   post <post_id>          Read one full post (auto-expands long text and retweet text)
   comments <post_id>      Read top comments and replies for one post (--count 1..50)
+
+${COMMON_OPTIONS}
+
+${EXIT_STATUS}
+`;
+
+export const NOTES_USAGE =
+  "Usage: weibo-im notes <status|tree [--dir <rel>] [--depth N] [--limit N]|search <query> [--dir <rel>] [--limit N]|read --path <rel> [--start-line N] [--max-lines N]>";
+
+export const NOTES_HELP = `Read-only access to Markdown notes inside the configured local notes vault (e.g. Obsidian).
+
+${NOTES_USAGE}
+
+Subcommands:
+  status                  Check whether read-only vault access is enabled and report basic stats
+  tree                    List folders and Markdown files under the vault (--depth 1..4, --limit 1..200)
+  search <query>          Keyword search over note filenames and contents (--limit 1..30)
+  read --path <rel>       Read one Markdown file by relative path (--start-line >= 1, --max-lines 1..500)
 
 ${COMMON_OPTIONS}
 
