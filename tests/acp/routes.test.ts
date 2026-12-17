@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { acpGlobals } from "@/server/acp";
 import { discoverLocalAgents } from "@/server/acp/local-agents";
+import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { GET as getAgents } from "@/app/api/agent/agents/route";
@@ -86,6 +88,68 @@ describe("/api/agent route contracts", () => {
     });
     const unavailable = await getModelOptions(new Request(`${BASE}/api/agent/agents/custom-codex/options?model=missing`), context("custom-codex"));
     expect(await unavailable.json()).toMatchObject({ ok: false, error: { code: "MODEL_UNAVAILABLE" } });
+  });
+
+  it("reads default options on demand for a detected Agent, rejects empty ?model=, and keeps cached options across availability refreshes", async () => {
+    harness = setupAcpHarness();
+    const detectedId = "custom-detected-native";
+    vi.mocked(discoverLocalAgents).mockReturnValue([
+      {
+        id: detectedId,
+        name: "Detected Native",
+        command: process.execPath,
+        args: [path.resolve("tests/fixtures/fake-acp-agent.mjs")],
+        env: { FAKE_ACP_STATE_FILE: "local-test.json" },
+        version: "local",
+      },
+    ]);
+
+    const initialList = await (await getAgents(new NextRequest(`${BASE}/api/agent/agents`))).json() as AgentsResponse;
+    const detectedInitial = initialList.agents.find((agent) => agent.id === detectedId);
+    expect(detectedInitial).toMatchObject({ id: detectedId, source: "detected", available: true });
+    expect(detectedInitial?.configOptions).toBeUndefined();
+
+    const emptyModel = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options?model=`),
+      context(detectedId)
+    );
+    expect(emptyModel.status).toBe(400);
+    expect(await emptyModel.json()).toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+
+    const onDemand = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options`),
+      context(detectedId)
+    );
+    expect(onDemand.status).toBe(200);
+    expect(await onDemand.json()).toMatchObject({
+      ok: true,
+      configOptions: expect.arrayContaining([
+        expect.objectContaining({ category: "model", currentValue: "fast-1" }),
+        expect.objectContaining({ category: "thought_level" }),
+      ]),
+    });
+
+    const probeEntry = acpGlobals().probes.get(detectedId);
+    expect(probeEntry).toBeDefined();
+    probeEntry!.descriptor = { ...probeEntry!.descriptor, probedAt: probeEntry!.descriptor.probedAt - 300 };
+
+    const refreshedList = await (await getAgents(new NextRequest(`${BASE}/api/agent/agents`))).json() as AgentsResponse;
+    const detectedAfterHandshake = refreshedList.agents.find((agent) => agent.id === detectedId);
+    expect(detectedAfterHandshake?.available).toBe(true);
+    expect(detectedAfterHandshake?.configOptions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ category: "model", currentValue: "fast-1" })])
+    );
+
+    const stateFile = path.join(harness.workspace, "local-test.json");
+    const readCounter = () => (JSON.parse(fs.readFileSync(stateFile, "utf8")) as { counter: number }).counter;
+    const beforeCached = readCounter();
+    expect(beforeCached).toBe(1);
+    const cachedAgain = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options`),
+      context(detectedId)
+    );
+    expect(cachedAgain.status).toBe(200);
+    expect(readCounter()).toBe(beforeCached);
   });
 
   it("validates session creation input", async () => {

@@ -107,6 +107,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   streams = [];
   vi.spyOn(transport, "fetchAgents").mockResolvedValue(AGENTS);
+  vi.spyOn(transport, "fetchDraftAgentOptions").mockResolvedValue([]);
   vi.spyOn(transport, "fetchSessions").mockResolvedValue([record("s1"), record("s2")]);
   vi.spyOn(transport, "fetchSessionDetail").mockImplementation(async (sessionId) => ({
     ok: true,
@@ -799,5 +800,252 @@ describe("agent sidebar controller", () => {
     await settle();
     expect(controller.getSnapshot().selectedId).toBeNull();
     expect(controller.getSnapshot().view).toBeNull();
+  });
+
+  it("probes default options on demand for a detected Agent, aborts stale lookups, and does not block sending", async () => {
+    const detectedA: AgentDescriptor = {
+      id: "custom-detected-a", name: "Agent A", source: "detected",
+      adapterVersion: "local", agentVersion: "1.0", available: true, reason: null, probedAt: 1,
+    };
+    const detectedB: AgentDescriptor = {
+      id: "custom-detected-b", name: "Agent B", source: "detected",
+      adapterVersion: "local", agentVersion: "1.0", available: true, reason: null, probedAt: 1,
+    };
+    const modelB: AcpConfigOption = {
+      id: "model", name: "Model", category: "model", type: "select",
+      currentValue: "b-1", options: [{ value: "b-1", name: "B1" }],
+    };
+    const first = deferred<AcpConfigOption[]>();
+    const second = deferred<AcpConfigOption[]>();
+    const lookup = vi.spyOn(transport, "fetchDraftAgentOptions");
+    lookup.mockClear();
+    lookup
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    vi.mocked(transport.fetchAgents).mockResolvedValueOnce([detectedA, detectedB]);
+
+    await controller.refreshAgents(true);
+    expect(lookup).toHaveBeenCalledWith("custom-detected-a", expect.anything());
+    expect(controller.getSnapshot().draftAgentOptionsState).toBe("loading");
+    expect(controller.getSnapshot().draftModelOptions).toBeNull();
+
+    controller.updateDraftSession({ agentId: "custom-detected-b" });
+    expect(lookup.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(lookup).toHaveBeenCalledWith("custom-detected-b", expect.anything());
+    expect(controller.getSnapshot().draftAgentOptionsState).toBe("loading");
+
+    // Stale first response must be ignored.
+    first.resolve([{ id: "model", name: "Model", category: "model", type: "select", currentValue: "a-1", options: [{ value: "a-1", name: "A1" }] }]);
+    await settle();
+    expect(controller.optionsForAgent("custom-detected-a")).toBeNull();
+
+    second.resolve([modelB]);
+    await settle();
+    expect(controller.getSnapshot().draftAgentOptionsState).toBe("ready");
+    expect(controller.optionsForDraft()).toEqual([modelB]);
+
+    // Switching back to Agent A starts a fresh probe, but sending immediately aborts it and proceeds.
+    const third = deferred<AcpConfigOption[]>();
+    lookup.mockImplementationOnce(() => third.promise);
+    const create = vi.spyOn(transport, "createSession").mockResolvedValueOnce({
+      ok: true,
+      session: record("s9", { agentId: "custom-detected-a", promptCount: 0 }),
+      configOptions: [],
+      busy: false,
+    });
+    controller.updateDraftSession({ agentId: "custom-detected-a" });
+    expect(controller.getSnapshot().draftAgentOptionsState).toBe("loading");
+    controller.updateDraft("立即按默认配置发消息");
+    await controller.submitDraft();
+    expect(lookup.mock.calls[2][1]?.signal?.aborted).toBe(true);
+    expect(create).toHaveBeenCalledWith(
+      { agentId: "custom-detected-a", model: undefined, effort: undefined, conversationKey: "group:101" },
+      expect.anything()
+    );
+  });
+
+  it("remembers the last selected Agent, model, and effort per Agent across restarts and validates after probing", async () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+      key: (index: number) => [...store.keys()][index] ?? null,
+      get length() { return store.size; },
+    } as Storage;
+    vi.stubGlobal("window", { localStorage: fakeStorage });
+    try {
+      const agentA: AgentDescriptor = {
+        id: "custom-detected-a", name: "Agent A", source: "detected",
+        adapterVersion: "local", agentVersion: "1.0", available: true, reason: null, probedAt: 1,
+      };
+      const agentB: AgentDescriptor = {
+        id: "custom-detected-b", name: "Agent B", source: "detected",
+        adapterVersion: "local", agentVersion: "1.0", available: true, reason: null, probedAt: 1,
+      };
+      const optionsB: AcpConfigOption[] = [
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "b-1", options: [{ value: "b-1", name: "B1" }, { value: "b-2", name: "B2" }] },
+        { id: "thought_level", name: "Effort", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+      ];
+      vi.mocked(transport.fetchAgents).mockResolvedValue([agentA, agentB]);
+      vi.mocked(transport.fetchDraftAgentOptions).mockResolvedValue(optionsB);
+      vi.spyOn(transport, "fetchDraftModelOptions").mockResolvedValue(optionsB);
+
+      await controller.refreshAgents(true);
+      controller.updateDraftSession({ agentId: "custom-detected-b" });
+      await settle();
+      controller.updateDraftSession({ model: "b-2", effort: "low" });
+      controller.updateDraftSession({ agentId: "custom-detected-a" });
+      controller.updateDraftSession({ agentId: "custom-detected-b" });
+      expect(controller.getSnapshot().draftSession).toEqual({
+        agentId: "custom-detected-b",
+        model: "b-2",
+        effort: "low",
+      });
+
+      // Simulate restarting the app with a fresh controller while the probe is still pending.
+      controller.stop();
+      const pendingProbe = deferred<AcpConfigOption[]>();
+      vi.mocked(transport.fetchDraftAgentOptions).mockImplementationOnce(() => pendingProbe.promise);
+      const restarted = new AgentController({ conversationKey: "group:101", conversationName: "河湾读书群" });
+      restarted.start();
+      await settle();
+
+      expect(restarted.getSnapshot().draftSession).toEqual({
+        agentId: "custom-detected-b",
+        model: "b-2",
+        effort: "low",
+      });
+      // Do not falsely flag the remembered choice unavailable while base options are still loading.
+      expect(restarted.draftConfigUnavailable()).toBe(false);
+
+      // Once base options arrive without the remembered model, it is flagged cleanly.
+      pendingProbe.resolve([
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "b-1", options: [{ value: "b-1", name: "B1" }] },
+      ]);
+      await settle();
+      expect(restarted.draftConfigUnavailable()).toBe(true);
+      restarted.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("avoids flashing unavailable during non-default model recovery, preserves default Agent on historical setConfig, and falls back when base probe fails", async () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+      key: (index: number) => [...store.keys()][index] ?? null,
+      get length() { return store.size; },
+    } as Storage;
+    vi.stubGlobal("window", { localStorage: fakeStorage });
+    try {
+      const agentA: AgentDescriptor = {
+        id: "custom-detected-a", name: "Agent A", source: "detected",
+        adapterVersion: "local", agentVersion: "1.0", available: true, reason: null, probedAt: 1,
+      };
+      const agentB: AgentDescriptor = {
+        id: "custom-detected-b", name: "Agent B", source: "detected",
+        adapterVersion: "local", agentVersion: "1.0", available: true, reason: null, probedAt: 1,
+      };
+      const baseB: AcpConfigOption[] = [
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "b-default", options: [{ value: "b-default", name: "Default" }, { value: "b-alt", name: "Alt" }] },
+      ];
+      const altB: AcpConfigOption[] = [
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "b-alt", options: [{ value: "b-default", name: "Default" }, { value: "b-alt", name: "Alt" }] },
+        { id: "thought_level", name: "Effort", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+      ];
+
+      // 1) Remember non-default model + effort on Agent B, then restart and verify zero unavailable flash.
+      fakeStorage.setItem(
+        "weibo-im.agent-panel.draft-preferences",
+        JSON.stringify({ agentId: "custom-detected-b", byAgent: { "custom-detected-b": { model: "b-alt", effort: "high" } } })
+      );
+      vi.mocked(transport.fetchAgents).mockResolvedValue([agentA, agentB]);
+      const baseProbe = deferred<AcpConfigOption[]>();
+      const modelProbe = deferred<AcpConfigOption[]>();
+      vi.mocked(transport.fetchDraftAgentOptions).mockImplementationOnce(() => baseProbe.promise);
+      const modelLookup = vi.spyOn(transport, "fetchDraftModelOptions").mockImplementationOnce(() => modelProbe.promise);
+
+      controller.stop();
+      const recovered = new AgentController({ conversationKey: "group:101", conversationName: "河湾读书群" });
+      let sawUnavailableFlash = false;
+      recovered.subscribe(() => {
+        if (recovered.draftConfigUnavailable()) sawUnavailableFlash = true;
+      });
+      recovered.start();
+      await settle();
+
+      baseProbe.resolve(baseB);
+      await settle();
+      expect(sawUnavailableFlash).toBe(false);
+      expect(modelLookup).toHaveBeenCalledWith("custom-detected-b", "b-alt", expect.anything());
+      modelProbe.resolve(altB);
+      await settle();
+      expect(recovered.draftConfigUnavailable()).toBe(false);
+      expect(agentModelOptions(recovered.optionsForDraft()).effort?.currentValue).toBe("high");
+
+      // 2) Switching a historical Agent B session config must not overwrite Agent A as the default Agent,
+      // and openComposer() refreshes model effort when draftSession.model was synced to a non-default model.
+      recovered.updateDraftSession({ agentId: "custom-detected-a" });
+      await settle();
+      vi.mocked(transport.fetchSessionDetail).mockImplementation(async (id) => ({
+        ok: true,
+        session: record(id, { agentId: id === "s-hist-b" ? "custom-detected-b" : "claude" }),
+        configOptions: baseB,
+        busy: false,
+      }));
+      recovered.selectSession("s-hist-b");
+      await settle();
+      replay("s-hist-b");
+      vi.spyOn(transport, "setSessionConfig").mockResolvedValueOnce(altB);
+      await recovered.setConfig("model", "b-alt");
+      const savedAfterHist = JSON.parse(fakeStorage.getItem("weibo-im.agent-panel.draft-preferences") ?? "{}") as {
+        agentId: string | null;
+        byAgent: Record<string, { model: string | null; effort: string | null }>;
+      };
+      expect(savedAfterHist.agentId).toBe("custom-detected-a");
+      expect(savedAfterHist.byAgent["custom-detected-b"]).toEqual({ model: "b-alt", effort: null });
+
+      modelLookup.mockClear();
+      modelLookup.mockResolvedValueOnce(altB);
+      recovered.updateDraftSession({ agentId: "custom-detected-b" });
+      recovered.selectSession("s-hist-b");
+      await settle();
+      recovered.openComposer();
+      await settle();
+      expect(modelLookup).toHaveBeenCalledWith("custom-detected-b", "b-alt", expect.anything());
+      recovered.stop();
+
+      // 3) When base option probing fails, do not silently send invisible remembered model/effort.
+      fakeStorage.setItem(
+        "weibo-im.agent-panel.draft-preferences",
+        JSON.stringify({ agentId: "custom-detected-b", byAgent: { "custom-detected-b": { model: "b-alt", effort: "high" } } })
+      );
+      vi.mocked(transport.fetchDraftAgentOptions).mockRejectedValueOnce(new Error("probe failed"));
+      const fallback = new AgentController({ conversationKey: "group:101", conversationName: "河湾读书群" });
+      const create = vi.spyOn(transport, "createSession").mockResolvedValueOnce({
+        ok: true,
+        session: record("s-fallback", { agentId: "custom-detected-b", promptCount: 0 }),
+        configOptions: [],
+        busy: false,
+      });
+      fallback.start();
+      await settle();
+      expect(fallback.getSnapshot().draftAgentOptionsState).toBe("unavailable");
+      fallback.updateDraft("探测失败按默认发");
+      await fallback.submitDraft();
+      expect(create).toHaveBeenCalledWith(
+        { agentId: "custom-detected-b", model: undefined, effort: undefined, conversationKey: "group:101" },
+        expect.anything()
+      );
+      fallback.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -77,6 +77,7 @@ interface AgentOptionsProps {
   view: AgentSessionView | null;
   draft: AgentDraftSession;
   draftOptions: AcpConfigOption[] | null;
+  draftAgentOptionsLoading?: boolean;
   draftOptionsLoading: boolean;
   loading: boolean;
   locked: boolean;
@@ -85,7 +86,7 @@ interface AgentOptionsProps {
 }
 
 export function AgentOptions({
-  agents, view, draft, draftOptions, draftOptionsLoading, loading, locked, onDraftChange, onSetConfig,
+  agents, view, draft, draftOptions, draftAgentOptionsLoading = false, draftOptionsLoading, loading, locked, onDraftChange, onSetConfig,
 }: AgentOptionsProps) {
   const options = view ? view.configOptions : draftOptions;
   const { model, effort } = agentModelOptions(options);
@@ -130,6 +131,11 @@ export function AgentOptions({
             ))}
           </SelectContent>
         </Select>
+      )}
+      {!view && draftAgentOptionsLoading && !model && !effort && (
+        <span role="status" className="flex items-center gap-1 px-1 text-xs text-muted-foreground" data-testid="agent-draft-agent-options-loading">
+          <Spinner className="size-3" /> 正在读取模型选项
+        </span>
       )}
       {model && (
         <ConfigSelect

@@ -1,4 +1,4 @@
-import type { AgentDescriptor, AgentId } from "@/types/agent";
+import type { AcpConfigOption, AgentDescriptor, AgentId } from "@/types/agent";
 import type { ManagedProcess } from "./process";
 
 /**
@@ -13,6 +13,8 @@ export interface AcpGlobals {
   processes: Map<string, ManagedProcess>;
   /** Agent id -> the descriptor of the last probe and the launch configuration used. */
   probes: Map<AgentId, { fingerprint: string; descriptor: AgentDescriptor }>;
+  /** Agent id -> cached default configOptions from on-demand option probes or real sessions. */
+  optionProbes: Map<AgentId, { fingerprint: string; configOptions: AcpConfigOption[]; probedAt: number }>;
   /** Launch key -> in-flight probe, so concurrent requests share one adapter spawn. */
   probing: Map<string, Promise<AgentDescriptor>>;
   /** Workspace path whose `AGENTS.md` and `CLAUDE.md` were written by this process. */
@@ -30,10 +32,14 @@ export function acpGlobals(): AcpGlobals {
     holder.__weiboImAcpGlobals__ = {
       processes: new Map(),
       probes: new Map(),
+      optionProbes: new Map(),
       probing: new Map(),
       preparedWorkspace: null,
       exitHookInstalled: false,
     };
+  }
+  if (!holder.__weiboImAcpGlobals__.optionProbes) {
+    holder.__weiboImAcpGlobals__.optionProbes = new Map();
   }
   return holder.__weiboImAcpGlobals__;
 }

@@ -234,10 +234,13 @@ export function AgentPanel({
   const draft = view ? view.draft : snapshot.newDraft;
   const selectedAgent = snapshot.agents.find((agent) => agent.id === snapshot.draftSession.agentId);
   const draftConfigUnavailable = !view && controller.draftConfigUnavailable();
+  const draftAgentOptionsLoading = !view && snapshot.draftAgentOptionsState === "loading";
   const draftOptionsLoading = !view && snapshot.draftModelOptions?.state === "loading";
-  const waitingForPinnedEffort = draftOptionsLoading && snapshot.draftSession.effort !== null;
+  const hasPinnedDraftConfig = snapshot.draftSession.model !== null || snapshot.draftSession.effort !== null;
+  const waitingForPinnedConfig = (draftAgentOptionsLoading && hasPinnedDraftConfig)
+    || (draftOptionsLoading && snapshot.draftSession.effort !== null);
   const canSend = view ? view.phase !== "unavailable" && !view.configPending
-    : Boolean(selectedAgent?.available) && !draftConfigUnavailable && !waitingForPinnedEffort;
+    : Boolean(selectedAgent?.available) && !draftConfigUnavailable && !waitingForPinnedConfig;
   const running = Boolean(view?.busy || view?.sending);
   const error = view?.sendError ?? view?.configError ?? snapshot.createError ?? snapshot.agentsError;
   const shownSessions = allHistory
@@ -390,6 +393,7 @@ export function AgentPanel({
               <>
                 <AgentOptions agents={snapshot.agents} view={view} draft={snapshot.draftSession}
                   draftOptions={controller.optionsForDraft()}
+                  draftAgentOptionsLoading={draftAgentOptionsLoading}
                   draftOptionsLoading={draftOptionsLoading}
                   loading={snapshot.agentsLoading} locked={snapshot.creating || running}
                   onDraftChange={controller.updateDraftSession}

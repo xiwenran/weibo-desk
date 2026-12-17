@@ -92,6 +92,12 @@ export async function fetchAgents(refresh: boolean, options: RequestOptions = {}
   return body.agents;
 }
 
+export async function fetchDraftAgentOptions(agentId: string, options: RequestOptions = {}): Promise<AcpConfigOption[]> {
+  const path = `/agents/${encodeURIComponent(agentId)}/options`;
+  const body = await request<SetSessionConfigResponse>(path, { method: "GET", signal: options.signal });
+  return body.configOptions;
+}
+
 export async function fetchDraftModelOptions(agentId: string, model: string, options: RequestOptions = {}): Promise<AcpConfigOption[]> {
   const path = `/agents/${encodeURIComponent(agentId)}/options?model=${encodeURIComponent(model)}`;
   const body = await request<SetSessionConfigResponse>(path, { method: "GET", signal: options.signal });

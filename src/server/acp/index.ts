@@ -24,7 +24,7 @@ export {
 export { acpGlobals } from "./globals";
 export { getLiveProcess, idleTimeoutMs, shutdownAllProcesses, waitForExit } from "./process";
 export type { ManagedProcess } from "./process";
-export { listAgents, resetProbeCache } from "./probe";
+export { listAgents, optionsForAgent, optionsForAgentModel, resetProbeCache } from "./probe";
 export {
   acquireProcess,
   answerSessionPermission,

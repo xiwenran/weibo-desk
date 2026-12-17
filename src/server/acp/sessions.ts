@@ -23,6 +23,7 @@ import { CODEX_MODEL_UNAVAILABLE } from "./codex-diagnostics";
 import { currentSelectValue, findConfigOption, selectOffersValue, type ConfigOptionKind } from "./config";
 import { composePrompt } from "./context";
 import { ensureAgentWorkspace } from "./env";
+import { recordAgentOptions } from "./probe";
 import {
   AcpError,
   AgentUnavailableError,
@@ -221,6 +222,7 @@ export async function createSession(input: CreateAgentSessionRequest): Promise<A
   managed.ready = (async () => {
     await initializeAgent(managed);
     await createAgentSession(managed, workspace);
+    recordAgentOptions(adapter, managed.configOptions);
     if (input.model !== undefined) {
       await selectOption(managed, "model", input.model);
     }
