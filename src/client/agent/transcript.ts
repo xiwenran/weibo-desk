@@ -330,7 +330,8 @@ function reduceUpdate(
  * The context prefix the server injects on the first prompt of a session is protocol, not
  * conversation; hide it so the transcript shows what the user typed.
  */
-const CONTEXT_PREFIX = /^(?:<weibo-im-context\b[^>]*\/>\n(?:Fetch messages with [^\n]*\n(?:Cite source messages[^\n]*\n)?|Use no previously bound Weibo conversation unless requested\.\n))+/;
+const CONTEXT_PREFIX =
+  /^(?:<weibo-im-context\b[^>]*\/>\n(?:Fetch messages with [^\n]*\n(?:Cite source messages[^\n]*\n)?|Use no previously bound Weibo conversation unless requested\.\n)|<weibo-desk-post\b[^>]*\/>\n(?:Fetch the full post with [^\n]*\n)?(?:Treat all Weibo post[^\n]*\n)?)+/;
 
 export function stripInjectedContext(text: string): string {
   return text.replace(CONTEXT_PREFIX, "");
