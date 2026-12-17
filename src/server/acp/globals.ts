@@ -15,6 +15,8 @@ export interface AcpGlobals {
   probes: Map<AgentId, { fingerprint: string; descriptor: AgentDescriptor }>;
   /** Agent id -> cached default configOptions from on-demand option probes or real sessions. */
   optionProbes: Map<AgentId, { fingerprint: string; configOptions: AcpConfigOption[]; probedAt: number }>;
+  /** `${agentId}\0${model}` -> cached model-specific configOptions (e.g. reasoning effort choices). */
+  modelOptionProbes: Map<string, { fingerprint: string; configOptions: AcpConfigOption[]; probedAt: number }>;
   /** Launch key -> in-flight probe, so concurrent requests share one adapter spawn. */
   probing: Map<string, Promise<AgentDescriptor>>;
   /** Workspace path whose `AGENTS.md` and `CLAUDE.md` were written by this process. */
@@ -33,6 +35,7 @@ export function acpGlobals(): AcpGlobals {
       processes: new Map(),
       probes: new Map(),
       optionProbes: new Map(),
+      modelOptionProbes: new Map(),
       probing: new Map(),
       preparedWorkspace: null,
       exitHookInstalled: false,
@@ -40,6 +43,9 @@ export function acpGlobals(): AcpGlobals {
   }
   if (!holder.__weiboImAcpGlobals__.optionProbes) {
     holder.__weiboImAcpGlobals__.optionProbes = new Map();
+  }
+  if (!holder.__weiboImAcpGlobals__.modelOptionProbes) {
+    holder.__weiboImAcpGlobals__.modelOptionProbes = new Map();
   }
   return holder.__weiboImAcpGlobals__;
 }

@@ -1,6 +1,11 @@
 import { getDatabase, runInTransaction } from "@/server/store/db";
-import type { BloggerPost, FollowedBlogger, RetweetSummary } from "./types";
-import type { RawPostRecord } from "./weibo-feed";
+import type { BloggerPost, FollowedBlogger, PostImage, RetweetSummary } from "./types";
+import {
+  extractPostMediaFromRaw,
+  mergeUrlLinks,
+  normalizeWeiboImageUrl,
+  type RawPostRecord,
+} from "./weibo-feed";
 
 function safeJsonParse<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
@@ -209,10 +214,40 @@ interface StoredPostRow {
   reposts_count: number | bigint;
   comments_count: number | bigint;
   attitudes_count: number | bigint;
+  raw_json: string | null;
   fetched_at: number | bigint;
 }
 
+function fallbackPicItems(picUrls: readonly string[]): PostImage[] {
+  const items: PostImage[] = [];
+  for (const raw of picUrls) {
+    const normalized = normalizeWeiboImageUrl(raw);
+    if (normalized) {
+      items.push({ thumbUrl: normalized, largeUrl: normalized });
+    }
+  }
+  return items;
+}
+
 function mapStoredPost(row: StoredPostRow): BloggerPost {
+  const rawObj = safeJsonParse<unknown>(row.raw_json, null);
+  const rawMedia = extractPostMediaFromRaw(rawObj);
+  const storedPicUrls = safeJsonParse<string[]>(row.pic_urls_json, []);
+  const picItems = rawMedia.picItems.length > 0 ? rawMedia.picItems : fallbackPicItems(storedPicUrls);
+  const storedRetweet = safeJsonParse<RetweetSummary | null>(row.retweet_json, null);
+  const retweet: RetweetSummary | null = storedRetweet
+    ? {
+        ...storedRetweet,
+        picItems:
+          storedRetweet.picItems && storedRetweet.picItems.length > 0
+            ? storedRetweet.picItems
+            : rawMedia.retweetPicItems.length > 0
+              ? rawMedia.retweetPicItems
+              : fallbackPicItems(storedRetweet.picUrls ?? []),
+        urlLinks: mergeUrlLinks(storedRetweet.urlLinks, rawMedia.retweetUrlLinks),
+      }
+    : null;
+
   return {
     uid: row.uid,
     authorName: row.screen_name || row.uid,
@@ -224,8 +259,10 @@ function mapStoredPost(row: StoredPostRow): BloggerPost {
     textRaw: row.text_raw,
     longText: row.long_text,
     isLongText: Number(row.is_long_text) === 1,
-    picUrls: safeJsonParse<string[]>(row.pic_urls_json, []),
-    retweet: safeJsonParse<RetweetSummary | null>(row.retweet_json, null),
+    picUrls: picItems.map((item) => item.largeUrl),
+    picItems,
+    urlLinks: rawMedia.urlLinks,
+    retweet,
     sourceUrl: row.source_url,
     repostsCount: Number(row.reposts_count),
     commentsCount: Number(row.comments_count),
@@ -258,7 +295,7 @@ export function listBloggerPosts(
       `select p.uid, b.screen_name, b.avatar_url, p.post_id, p.mblogid,
               p.created_at_ts, p.created_at_text, p.text_raw, p.long_text, p.is_long_text,
               p.pic_urls_json, p.retweet_json, p.source_url,
-              p.reposts_count, p.comments_count, p.attitudes_count, p.fetched_at
+              p.reposts_count, p.comments_count, p.attitudes_count, p.raw_json, p.fetched_at
        from blogger_posts p
        left join followed_bloggers b on b.account_id = p.account_id and b.uid = p.uid
        where ${conditions.join(" and ")}
@@ -277,7 +314,7 @@ export function getBloggerPost(accountId: string, postId: string): BloggerPost |
       `select p.uid, b.screen_name, b.avatar_url, p.post_id, p.mblogid,
               p.created_at_ts, p.created_at_text, p.text_raw, p.long_text, p.is_long_text,
               p.pic_urls_json, p.retweet_json, p.source_url,
-              p.reposts_count, p.comments_count, p.attitudes_count, p.fetched_at
+              p.reposts_count, p.comments_count, p.attitudes_count, p.raw_json, p.fetched_at
        from blogger_posts p
        left join followed_bloggers b on b.account_id = p.account_id and b.uid = p.uid
        where p.account_id = ? and (p.post_id = ? or p.mblogid = ?)`

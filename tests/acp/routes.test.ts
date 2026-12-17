@@ -349,6 +349,80 @@ describe("/api/agent route contracts", () => {
     expect(idle.status).toBe(200);
   });
 
+  it("persists Agent model and per-model effort options across memory clears until explicitly refreshed", async () => {
+    harness = setupAcpHarness();
+    const detectedId = "custom-detected-persisted";
+    vi.mocked(discoverLocalAgents).mockReturnValue([
+      {
+        id: detectedId,
+        name: "Persisted Native",
+        command: process.execPath,
+        args: [path.resolve("tests/fixtures/fake-acp-agent.mjs")],
+        env: { FAKE_ACP_STATE_FILE: "persisted-cache-test.json" },
+        version: "local",
+      },
+    ]);
+
+    const firstDefault = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options`),
+      context(detectedId)
+    );
+    expect(firstDefault.status).toBe(200);
+
+    const firstModel = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options?model=smart-1`),
+      context(detectedId)
+    );
+    expect(firstModel.status).toBe(200);
+    expect(await firstModel.json()).toMatchObject({
+      ok: true,
+      configOptions: expect.arrayContaining([
+        expect.objectContaining({
+          id: "thought_level",
+          options: expect.arrayContaining([expect.objectContaining({ value: "max" })]),
+        }),
+      ]),
+    });
+
+    const stateFile = path.join(harness.workspace, "persisted-cache-test.json");
+    const readCounter = () => (JSON.parse(fs.readFileSync(stateFile, "utf8")) as { counter: number }).counter;
+    const countAfterFirstProbes = readCounter();
+    expect(countAfterFirstProbes).toBe(2);
+
+    // Simulate an app restart by clearing in-memory probe caches while keeping disk cache intact.
+    const globals = acpGlobals();
+    globals.probes.clear();
+    globals.optionProbes.clear();
+    globals.modelOptionProbes.clear();
+
+    const agentsAfterRestart = await (await getAgents(new NextRequest(`${BASE}/api/agent/agents`))).json() as AgentsResponse;
+    expect(agentsAfterRestart.agents.find((agent) => agent.id === detectedId)?.configOptions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ category: "model", currentValue: "fast-1" })])
+    );
+
+    const cachedDefault = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options`),
+      context(detectedId)
+    );
+    expect(cachedDefault.status).toBe(200);
+
+    const cachedModel = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options?model=smart-1`),
+      context(detectedId)
+    );
+    expect(cachedModel.status).toBe(200);
+    expect(readCounter()).toBe(countAfterFirstProbes);
+
+    // Explicit refresh clears persisted cache so the next lookup probes again.
+    await getAgents(new NextRequest(`${BASE}/api/agent/agents?refresh=1`));
+    const reprobedModel = await getModelOptions(
+      new Request(`${BASE}/api/agent/agents/${detectedId}/options?model=smart-1`),
+      context(detectedId)
+    );
+    expect(reprobedModel.status).toBe(200);
+    expect(readCounter()).toBe(countAfterFirstProbes + 1);
+  });
+
   it("answers unknown sessions on the events route as JSON", async () => {
     harness = setupAcpHarness();
     const response = await getEvents(new NextRequest(`${BASE}/api/agent/sessions/missing/events`), context("missing"));

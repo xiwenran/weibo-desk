@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Image as ImageIcon,
+  Link2,
   MessageCircle,
   MessageSquarePlus,
   PanelLeftOpen,
@@ -14,7 +16,13 @@ import {
   ThumbsUp,
   X,
 } from "lucide-react";
-import type { BloggerPost, FollowedBlogger, PostComment } from "@/server/feed/types";
+import type {
+  BloggerPost,
+  FollowedBlogger,
+  PostComment,
+  PostImage,
+  PostUrlLink,
+} from "@/server/feed/types";
 import { openInAppPreview } from "@/client/desktop/preview";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -54,12 +62,111 @@ interface CommentState {
 
 const URL_PATTERN = /(https?:\/\/[^\s<>()[\]"'，。！？；：、]+)/g;
 
-function RichWeiboText({ text }: { text: string }) {
+function proxyFeedImage(url: string): string {
+  return `/api/avatar?url=${encodeURIComponent(url)}`;
+}
+
+function normalizeLinkKey(url: string): string {
+  return url.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
+function buildUrlLinkMap(urlLinks?: readonly PostUrlLink[]): Map<string, PostUrlLink> {
+  const map = new Map<string, PostUrlLink>();
+  if (!urlLinks) return map;
+  for (const link of urlLinks) {
+    const key = normalizeLinkKey(link.shortUrl);
+    if (key && !map.has(key)) {
+      map.set(key, link);
+    }
+  }
+  return map;
+}
+
+function collectDisplayImages(options: {
+  picItems?: readonly PostImage[];
+  picUrls?: readonly string[];
+  urlLinks?: readonly PostUrlLink[];
+  text?: string;
+}): PostImage[] {
+  const result: PostImage[] = [];
+  const seen = new Set<string>();
+  const add = (item: PostImage) => {
+    if (!item.largeUrl || seen.has(item.largeUrl)) return;
+    seen.add(item.largeUrl);
+    result.push(item);
+  };
+
+  if (options.picItems && options.picItems.length > 0) {
+    for (const item of options.picItems) add(item);
+  } else if (options.picUrls && options.picUrls.length > 0) {
+    for (const url of options.picUrls) add({ thumbUrl: url, largeUrl: url });
+  }
+
+  if (options.urlLinks && options.urlLinks.length > 0) {
+    const normalizedText = options.text ? options.text.replace(/^https?:\/\//gim, "") : null;
+    for (const link of options.urlLinks) {
+      if (!link.images.length) continue;
+      if (normalizedText !== null) {
+        const key = normalizeLinkKey(link.shortUrl);
+        if (key && !normalizedText.includes(key)) continue;
+      }
+      for (const img of link.images) add(img);
+    }
+  }
+  return result;
+}
+
+function RichWeiboText({
+  text,
+  urlLinks,
+  onPreviewImage,
+}: {
+  text: string;
+  urlLinks?: readonly PostUrlLink[];
+  onPreviewImage: (proxiedUrl: string) => void;
+}) {
   const parts = text.split(URL_PATTERN);
+  const linkMap = buildUrlLinkMap(urlLinks);
   return (
     <>
-      {parts.map((part, idx) =>
-        /^https?:\/\//.test(part) ? (
+      {parts.map((part, idx) => {
+        if (!/^https?:\/\//.test(part)) {
+          return <React.Fragment key={idx}>{part}</React.Fragment>;
+        }
+        const meta = linkMap.get(normalizeLinkKey(part));
+        if (meta && meta.images.length > 0) {
+          const first = meta.images[0];
+          const label = meta.title || "查看图片";
+          return (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => onPreviewImage(proxyFeedImage(first.largeUrl))}
+              title="点击查看原图"
+              className="mx-0.5 inline-flex items-center gap-0.5 align-baseline font-medium text-primary hover:underline"
+            >
+              <ImageIcon className="inline size-3 shrink-0 self-center" aria-hidden />
+              <span>{meta.images.length > 1 ? `${label} (${meta.images.length})` : label}</span>
+            </button>
+          );
+        }
+        if (meta) {
+          const targetUrl = meta.longUrl || part;
+          const label = meta.title || part;
+          return (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => void openInAppPreview(targetUrl)}
+              title={targetUrl}
+              className="mx-0.5 inline-flex items-center gap-0.5 break-all text-left align-baseline text-primary hover:underline"
+            >
+              <Link2 className="inline size-3 shrink-0 self-center" aria-hidden />
+              <span>{label}</span>
+            </button>
+          );
+        }
+        return (
           <button
             key={idx}
             type="button"
@@ -68,11 +175,58 @@ function RichWeiboText({ text }: { text: string }) {
           >
             {part}
           </button>
-        ) : (
-          <React.Fragment key={idx}>{part}</React.Fragment>
-        )
-      )}
+        );
+      })}
     </>
+  );
+}
+
+function PostImageGrid({
+  images,
+  onPreviewImage,
+  compact = false,
+}: {
+  images: readonly PostImage[];
+  onPreviewImage: (proxiedUrl: string) => void;
+  compact?: boolean;
+}) {
+  if (images.length === 0) return null;
+  if (images.length === 1) {
+    const img = images[0];
+    return (
+      <div className={compact ? "mt-2" : "mt-2.5"}>
+        <button
+          type="button"
+          onClick={() => onPreviewImage(proxyFeedImage(img.largeUrl))}
+          className="block overflow-hidden rounded-lg bg-muted/60 transition-opacity hover:opacity-95"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={proxyFeedImage(img.thumbUrl)}
+            alt=""
+            className={`block w-auto max-w-full rounded-lg object-contain ${
+              compact ? "max-h-44" : "max-h-60"
+            }`}
+            loading="lazy"
+          />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className={`${compact ? "mt-2 max-w-md" : "mt-2.5 max-w-lg"} grid grid-cols-3 gap-1.5`}>
+      {images.map((img, idx) => (
+        <button
+          key={img.largeUrl + idx}
+          type="button"
+          onClick={() => onPreviewImage(proxyFeedImage(img.largeUrl))}
+          className="aspect-square overflow-hidden rounded-lg bg-muted"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={proxyFeedImage(img.thumbUrl)} alt="" className="size-full object-cover" loading="lazy" />
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -109,6 +263,17 @@ export function BloggerFeedPane({
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [commentsMap, setCommentsMap] = useState<Record<string, CommentState>>({});
   const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!previewImage) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPreviewImage(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewImage]);
 
   useEffect(() => {
     const sentinel = loadMoreRef.current;
@@ -284,6 +449,20 @@ export function BloggerFeedPane({
               const isExpandingRt = expandingPostId === `${post.postId}:retweet`;
               const isActive = activeDiscussionPostId === post.postId;
               const commentState = commentsMap[post.postId];
+              const mainImages = collectDisplayImages({
+                picItems: post.picItems,
+                picUrls: post.picUrls,
+                urlLinks: post.urlLinks,
+                text: body,
+              });
+              const retweetImages = rt
+                ? collectDisplayImages({
+                    picItems: rt.picItems,
+                    picUrls: rt.picUrls,
+                    urlLinks: rt.urlLinks,
+                    text: rtBody,
+                  })
+                : [];
 
               return (
                 <article
@@ -306,7 +485,7 @@ export function BloggerFeedPane({
                   </div>
 
                   <p className="mt-2.5 whitespace-pre-wrap break-words text-xs leading-[1.6] text-foreground">
-                    <RichWeiboText text={body} />
+                    <RichWeiboText text={body} urlLinks={post.urlLinks} onPreviewImage={setPreviewImage} />
                   </p>
 
                   {canExpandMain && (
@@ -328,24 +507,7 @@ export function BloggerFeedPane({
                     </button>
                   )}
 
-                  {post.picUrls.length > 0 && (
-                    <div className="mt-2.5 grid max-w-lg grid-cols-3 gap-1.5">
-                      {post.picUrls.map((url, idx) => {
-                        const proxied = `/api/avatar?url=${encodeURIComponent(url)}`;
-                        return (
-                          <button
-                            key={url + idx}
-                            type="button"
-                            onClick={() => setPreviewImage(proxied)}
-                            className="aspect-square overflow-hidden rounded-lg bg-muted"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={proxied} alt="" className="size-full object-cover" loading="lazy" />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <PostImageGrid images={mainImages} onPreviewImage={setPreviewImage} />
 
                   {rt && (
                     <div className="mt-3 rounded-lg bg-muted/70 p-3">
@@ -360,7 +522,11 @@ export function BloggerFeedPane({
                         </button>
                       </div>
                       <p className="mt-1.5 whitespace-pre-wrap break-words text-2xs leading-[1.55] text-secondary-foreground">
-                        <RichWeiboText text={rtBody} />
+                        <RichWeiboText
+                          text={rtBody}
+                          urlLinks={rt.urlLinks ?? post.urlLinks}
+                          onPreviewImage={setPreviewImage}
+                        />
                       </p>
                       {canExpandRetweet && (
                         <button
@@ -380,6 +546,7 @@ export function BloggerFeedPane({
                           )}
                         </button>
                       )}
+                      <PostImageGrid images={retweetImages} onPreviewImage={setPreviewImage} compact />
                     </div>
                   )}
 
@@ -430,35 +597,59 @@ export function BloggerFeedPane({
                           <div className="flex items-center justify-between text-3xs text-muted-foreground">
                             <span>热门评论（共 {commentState.totalNumber} 条）</span>
                           </div>
-                          {commentState.comments.map((comment) => (
-                            <div key={comment.id} className="space-y-1 text-2xs">
-                              <div className="flex items-start gap-2">
-                                <div className="min-w-0 flex-1 leading-relaxed">
-                                  <span className="font-medium text-foreground">{comment.authorName}：</span>
-                                  <span className="break-words text-secondary-foreground">
-                                    <RichWeiboText text={comment.text} />
-                                  </span>
+                          {commentState.comments.map((comment) => {
+                            const commentImages = collectDisplayImages({
+                              picItems: comment.picItems,
+                              urlLinks: comment.urlLinks,
+                              text: comment.text,
+                            });
+                            return (
+                              <div key={comment.id} className="space-y-1 text-2xs">
+                                <div className="flex items-start gap-2">
+                                  <div className="min-w-0 flex-1 leading-relaxed">
+                                    <span className="font-medium text-foreground">{comment.authorName}：</span>
+                                    <span className="break-words text-secondary-foreground">
+                                      <RichWeiboText
+                                        text={comment.text}
+                                        urlLinks={comment.urlLinks}
+                                        onPreviewImage={setPreviewImage}
+                                      />
+                                    </span>
+                                    <PostImageGrid images={commentImages} onPreviewImage={setPreviewImage} compact />
+                                  </div>
+                                  {comment.likesCount > 0 && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 text-3xs text-muted-foreground">
+                                      <ThumbsUp className="size-2.5" /> {comment.likesCount}
+                                    </span>
+                                  )}
                                 </div>
-                                {comment.likesCount > 0 && (
-                                  <span className="inline-flex shrink-0 items-center gap-0.5 text-3xs text-muted-foreground">
-                                    <ThumbsUp className="size-2.5" /> {comment.likesCount}
-                                  </span>
+                                {comment.subComments.length > 0 && (
+                                  <div className="ml-3 space-y-1 rounded-md bg-card/70 px-2.5 py-1.5 text-3xs">
+                                    {comment.subComments.map((sub) => {
+                                      const subImages = collectDisplayImages({
+                                        picItems: sub.picItems,
+                                        urlLinks: sub.urlLinks,
+                                        text: sub.text,
+                                      });
+                                      return (
+                                        <div key={sub.id} className="leading-relaxed">
+                                          <span className="font-medium text-foreground">{sub.authorName}：</span>
+                                          <span className="break-words text-secondary-foreground">
+                                            <RichWeiboText
+                                              text={sub.text}
+                                              urlLinks={sub.urlLinks}
+                                              onPreviewImage={setPreviewImage}
+                                            />
+                                          </span>
+                                          <PostImageGrid images={subImages} onPreviewImage={setPreviewImage} compact />
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
                                 )}
                               </div>
-                              {comment.subComments.length > 0 && (
-                                <div className="ml-3 space-y-1 rounded-md bg-card/70 px-2.5 py-1.5 text-3xs">
-                                  {comment.subComments.map((sub) => (
-                                    <div key={sub.id} className="leading-relaxed">
-                                      <span className="font-medium text-foreground">{sub.authorName}：</span>
-                                      <span className="break-words text-secondary-foreground">
-                                        <RichWeiboText text={sub.text} />
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -495,6 +686,14 @@ export function BloggerFeedPane({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
           onClick={() => setPreviewImage(null)}
         >
+          <button
+            type="button"
+            onClick={() => setPreviewImage(null)}
+            aria-label="关闭预览"
+            className="fixed top-4 right-4 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/75"
+          >
+            <X className="size-4" />
+          </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={previewImage}

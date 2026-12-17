@@ -7,7 +7,14 @@ import {
   UpstreamTimeoutError,
   WeiboApiError,
 } from "@/server/weibo/errors";
-import type { BloggerPost, FollowedBlogger, PostComment, RetweetSummary } from "./types";
+import type {
+  BloggerPost,
+  FollowedBlogger,
+  PostComment,
+  PostImage,
+  PostUrlLink,
+  RetweetSummary,
+} from "./types";
 
 const WEIBO_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
@@ -112,9 +119,20 @@ interface RawUser {
 
 interface RawPicInfo {
   original?: { url?: string };
+  woriginal?: { url?: string };
   largest?: { url?: string };
   large?: { url?: string };
   bmiddle?: { url?: string };
+  thumbnail?: { url?: string };
+}
+
+interface RawUrlStruct {
+  short_url?: string;
+  long_url?: string;
+  ori_url?: string;
+  url_title?: string;
+  pic_ids?: string[];
+  pic_infos?: Record<string, RawPicInfo>;
 }
 
 interface RawStatus {
@@ -127,6 +145,7 @@ interface RawStatus {
   isLongText?: boolean;
   pic_ids?: string[];
   pic_infos?: Record<string, RawPicInfo>;
+  url_struct?: RawUrlStruct[];
   reposts_count?: number;
   comments_count?: number;
   attitudes_count?: number;
@@ -134,21 +153,124 @@ interface RawStatus {
   retweeted_status?: RawStatus;
 }
 
-function extractPicUrls(status: RawStatus): string[] {
-  const infos = status.pic_infos;
-  if (!infos || typeof infos !== "object") return [];
-  const ids = Array.isArray(status.pic_ids) && status.pic_ids.length > 0
-    ? status.pic_ids
-    : Object.keys(infos);
-  const urls: string[] = [];
+const SINAIMG_HOST_PATTERN = /^([a-z0-9-]+\.)?sinaimg\.cn$/i;
+
+export function normalizeWeiboImageUrl(raw: string | undefined | null): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" && SINAIMG_HOST_PATTERN.test(parsed.hostname)) {
+      parsed.protocol = "https:";
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function extractPicItems(
+  picInfos: Record<string, RawPicInfo> | undefined | null,
+  picIds?: readonly string[] | null
+): PostImage[] {
+  if (!picInfos || typeof picInfos !== "object") return [];
+  const ids = Array.isArray(picIds) && picIds.length > 0 ? picIds : Object.keys(picInfos);
+  const items: PostImage[] = [];
+  const seen = new Set<string>();
   for (const id of ids) {
-    const info = infos[id];
-    const url = info?.large?.url ?? info?.largest?.url ?? info?.original?.url ?? info?.bmiddle?.url;
-    if (typeof url === "string" && /^https?:\/\//.test(url)) {
-      urls.push(url);
+    const info = picInfos[id];
+    if (!info || typeof info !== "object") continue;
+    const largeUrl = normalizeWeiboImageUrl(
+      info.large?.url ??
+        info.largest?.url ??
+        info.original?.url ??
+        info.woriginal?.url ??
+        info.bmiddle?.url ??
+        info.thumbnail?.url
+    );
+    if (!largeUrl || seen.has(largeUrl)) continue;
+    seen.add(largeUrl);
+    const thumbUrl =
+      normalizeWeiboImageUrl(info.bmiddle?.url ?? info.thumbnail?.url) ?? largeUrl;
+    items.push({ thumbUrl, largeUrl });
+  }
+  return items;
+}
+
+function normalizeShortUrlKey(url: string): string {
+  return url.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
+export function extractUrlLinks(urlStruct: readonly RawUrlStruct[] | undefined | null): PostUrlLink[] {
+  if (!Array.isArray(urlStruct) || urlStruct.length === 0) return [];
+  const links: PostUrlLink[] = [];
+  const seen = new Set<string>();
+  for (const entry of urlStruct) {
+    if (!entry || typeof entry !== "object") continue;
+    const shortUrl = typeof entry.short_url === "string" ? entry.short_url.trim() : "";
+    if (!/^https?:\/\//i.test(shortUrl)) continue;
+    const key = normalizeShortUrlKey(shortUrl);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const candidateLong =
+      (typeof entry.long_url === "string" && /^https?:\/\//i.test(entry.long_url.trim())
+        ? entry.long_url.trim()
+        : "") ||
+      (typeof entry.ori_url === "string" && /^https?:\/\//i.test(entry.ori_url.trim())
+        ? entry.ori_url.trim()
+        : "") ||
+      shortUrl;
+    const title = typeof entry.url_title === "string" ? entry.url_title.trim() : "";
+    const images = extractPicItems(entry.pic_infos, entry.pic_ids);
+    links.push({
+      shortUrl,
+      longUrl: candidateLong,
+      title,
+      images,
+    });
+  }
+  return links;
+}
+
+export function mergeUrlLinks(...groups: ReadonlyArray<readonly PostUrlLink[] | undefined>): PostUrlLink[] {
+  const merged: PostUrlLink[] = [];
+  const seen = new Set<string>();
+  for (const group of groups) {
+    if (!group) continue;
+    for (const link of group) {
+      const key = normalizeShortUrlKey(link.shortUrl);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(link);
     }
   }
-  return urls;
+  return merged;
+}
+
+export function extractPostMediaFromRaw(raw: unknown): {
+  picItems: PostImage[];
+  urlLinks: PostUrlLink[];
+  retweetPicItems: PostImage[];
+  retweetUrlLinks: PostUrlLink[];
+} {
+  if (!raw || typeof raw !== "object") {
+    return { picItems: [], urlLinks: [], retweetPicItems: [], retweetUrlLinks: [] };
+  }
+  const status = raw as RawStatus;
+  const picItems = extractPicItems(status.pic_infos, status.pic_ids);
+  const mainLinks = extractUrlLinks(status.url_struct);
+  const rt = status.retweeted_status;
+  const retweetPicItems = rt ? extractPicItems(rt.pic_infos, rt.pic_ids) : [];
+  // Weibo often places retweeted post url_struct items on the top-level status as well.
+  const retweetUrlLinks = rt ? mergeUrlLinks(extractUrlLinks(rt.url_struct), mainLinks) : [];
+  return {
+    picItems,
+    urlLinks: mainLinks,
+    retweetPicItems,
+    retweetUrlLinks,
+  };
 }
 
 function stripHtmlFallback(html: string): string {
@@ -169,7 +291,10 @@ function buildPostUrl(uid: string, mblogid: string, postId: string): string {
   return uid ? `https://weibo.com/${uid}/${slug}` : `https://weibo.com/detail/${postId}`;
 }
 
-function parseRetweet(raw: RawStatus | undefined): RetweetSummary | null {
+function parseRetweet(
+  raw: RawStatus | undefined,
+  parentLinks?: readonly PostUrlLink[]
+): RetweetSummary | null {
   if (!raw) return null;
   const postId = String(raw.idstr ?? raw.id ?? "").trim();
   const mblogid = String(raw.mblogid ?? "").trim();
@@ -177,6 +302,8 @@ function parseRetweet(raw: RawStatus | undefined): RetweetSummary | null {
   const authorName = String(raw.user?.screen_name ?? "原博主").trim();
   const text = (raw.text_raw ?? stripHtmlFallback(raw.text ?? "")).trim();
   if (!postId && !text) return null;
+  const picItems = extractPicItems(raw.pic_infos, raw.pic_ids);
+  const urlLinks = mergeUrlLinks(extractUrlLinks(raw.url_struct), parentLinks);
   return {
     postId,
     mblogid,
@@ -185,7 +312,9 @@ function parseRetweet(raw: RawStatus | undefined): RetweetSummary | null {
     text,
     longText: null,
     isLongText: Boolean(raw.isLongText),
-    picUrls: extractPicUrls(raw),
+    picUrls: picItems.map((item) => item.largeUrl),
+    picItems,
+    urlLinks,
     sourceUrl: buildPostUrl(authorUid, mblogid, postId),
   };
 }
@@ -245,6 +374,8 @@ export async function fetchBloggerPosts(
     const authorName = String(item.user?.screen_name ?? safeUid);
     const authorAvatar = String(item.user?.avatar_hd ?? item.user?.avatar_large ?? item.user?.profile_image_url ?? "");
     const textRaw = (item.text_raw ?? stripHtmlFallback(item.text ?? "")).trim();
+    const picItems = extractPicItems(item.pic_infos, item.pic_ids);
+    const urlLinks = extractUrlLinks(item.url_struct);
     posts.push({
       post: {
         uid: safeUid,
@@ -257,8 +388,10 @@ export async function fetchBloggerPosts(
         textRaw,
         longText: null,
         isLongText: Boolean(item.isLongText),
-        picUrls: extractPicUrls(item),
-        retweet: parseRetweet(item.retweeted_status),
+        picUrls: picItems.map((pic) => pic.largeUrl),
+        picItems,
+        urlLinks,
+        retweet: parseRetweet(item.retweeted_status, urlLinks),
         sourceUrl: buildPostUrl(authorUid, mblogid, postId),
         repostsCount: typeof item.reposts_count === "number" ? item.reposts_count : 0,
         commentsCount: typeof item.comments_count === "number" ? item.comments_count : 0,
@@ -286,6 +419,13 @@ export async function fetchPostLongText(mblogid: string, cookie: string, uid?: s
   return typeof text === "string" && text.trim().length > 0 ? text.trim() : null;
 }
 
+interface RawCommentPic {
+  url?: string;
+  large?: { url?: string };
+  bmiddle?: { url?: string };
+  thumbnail?: { url?: string };
+}
+
 interface RawComment {
   idstr?: string;
   id?: string | number;
@@ -294,8 +434,18 @@ interface RawComment {
   created_at?: string;
   like_counts?: number;
   floor_number?: number;
+  pic?: RawCommentPic;
+  url_struct?: RawUrlStruct[];
   user?: RawUser;
   comments?: RawComment[];
+}
+
+function extractCommentPicItems(pic: RawCommentPic | undefined): PostImage[] {
+  if (!pic || typeof pic !== "object") return [];
+  const largeUrl = normalizeWeiboImageUrl(pic.large?.url ?? pic.url ?? pic.bmiddle?.url ?? pic.thumbnail?.url);
+  if (!largeUrl) return [];
+  const thumbUrl = normalizeWeiboImageUrl(pic.bmiddle?.url ?? pic.thumbnail?.url ?? pic.url) ?? largeUrl;
+  return [{ thumbUrl, largeUrl }];
 }
 
 export async function fetchPostComments(
@@ -322,6 +472,8 @@ export async function fetchPostComments(
   const rawList = Array.isArray(payload.data) ? payload.data : [];
   const comments: PostComment[] = rawList.map((item) => {
     const subList = Array.isArray(item.comments) ? item.comments : [];
+    const picItems = extractCommentPicItems(item.pic);
+    const urlLinks = extractUrlLinks(item.url_struct);
     return {
       id: String(item.idstr ?? item.id ?? ""),
       authorUid: String(item.user?.idstr ?? item.user?.id ?? ""),
@@ -331,13 +483,21 @@ export async function fetchPostComments(
       createdAtText: item.created_at ?? "",
       likesCount: typeof item.like_counts === "number" ? item.like_counts : 0,
       floorNumber: typeof item.floor_number === "number" ? item.floor_number : null,
-      subComments: subList.map((sub) => ({
-        id: String(sub.idstr ?? sub.id ?? ""),
-        authorName: String(sub.user?.screen_name ?? "微博用户"),
-        text: (sub.text_raw ?? stripHtmlFallback(sub.text ?? "")).trim(),
-        createdAtText: sub.created_at ?? "",
-        likesCount: typeof sub.like_counts === "number" ? sub.like_counts : 0,
-      })),
+      ...(picItems.length > 0 ? { picItems } : {}),
+      ...(urlLinks.length > 0 ? { urlLinks } : {}),
+      subComments: subList.map((sub) => {
+        const subPics = extractCommentPicItems(sub.pic);
+        const subLinks = extractUrlLinks(sub.url_struct);
+        return {
+          id: String(sub.idstr ?? sub.id ?? ""),
+          authorName: String(sub.user?.screen_name ?? "微博用户"),
+          text: (sub.text_raw ?? stripHtmlFallback(sub.text ?? "")).trim(),
+          createdAtText: sub.created_at ?? "",
+          likesCount: typeof sub.like_counts === "number" ? sub.like_counts : 0,
+          ...(subPics.length > 0 ? { picItems: subPics } : {}),
+          ...(subLinks.length > 0 ? { urlLinks: subLinks } : {}),
+        };
+      }),
     };
   });
   return {

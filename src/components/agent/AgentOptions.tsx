@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, type ReactNode } from "react";
-import { Gauge, Settings2, Sparkles } from "lucide-react";
+import { Gauge, RefreshCw, Settings2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
@@ -106,10 +106,11 @@ interface AgentOptionsProps {
   locked: boolean;
   onDraftChange(patch: Partial<AgentDraftSession>): void;
   onSetConfig(id: string, value: string | boolean): void;
+  onRefreshModels?: () => void;
 }
 
 export function AgentOptions({
-  agents, view, draft, draftOptions, draftAgentOptionsLoading = false, draftOptionsLoading, loading, locked, onDraftChange, onSetConfig,
+  agents, view, draft, draftOptions, draftAgentOptionsLoading = false, draftOptionsLoading, loading, locked, onDraftChange, onSetConfig, onRefreshModels,
 }: AgentOptionsProps) {
   const options = view ? view.configOptions : draftOptions;
   const { model, effort } = agentModelOptions(options);
@@ -191,6 +192,19 @@ export function AgentOptions({
           testId={view ? "agent-effort-select" : "agent-draft-effort-select"}
         />
       ) : null}
+      {!view && onRefreshModels && agents.length > 0 && !loading && !draftAgentOptionsLoading && (
+        <button
+          type="button"
+          disabled={locked || draftOptionsLoading}
+          onClick={onRefreshModels}
+          title="重新读取 Agent 与最新模型列表"
+          aria-label="刷新模型列表"
+          data-testid="agent-refresh-models"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-40"
+        >
+          <RefreshCw className="size-3" aria-hidden />
+        </button>
+      )}
       {view && other && other.length > 0 && (
         <Dialog>
           <DialogTrigger render={<Button type="button" size="xs" variant="ghost" className="h-6 px-1.5 text-3xs text-muted-foreground" />}>

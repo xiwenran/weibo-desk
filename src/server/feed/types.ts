@@ -8,6 +8,18 @@ export interface FollowedBlogger {
   lastFetchedAt: number | null;
 }
 
+export interface PostImage {
+  thumbUrl: string;
+  largeUrl: string;
+}
+
+export interface PostUrlLink {
+  shortUrl: string;
+  longUrl: string;
+  title: string;
+  images: PostImage[];
+}
+
 export interface RetweetSummary {
   postId: string;
   mblogid: string;
@@ -17,6 +29,8 @@ export interface RetweetSummary {
   longText?: string | null;
   isLongText?: boolean;
   picUrls: string[];
+  picItems?: PostImage[];
+  urlLinks?: PostUrlLink[];
   sourceUrl: string;
 }
 
@@ -26,6 +40,8 @@ export interface PostSubComment {
   text: string;
   createdAtText: string;
   likesCount: number;
+  picItems?: PostImage[];
+  urlLinks?: PostUrlLink[];
 }
 
 export interface PostComment {
@@ -37,6 +53,8 @@ export interface PostComment {
   createdAtText: string;
   likesCount: number;
   floorNumber: number | null;
+  picItems?: PostImage[];
+  urlLinks?: PostUrlLink[];
   subComments: PostSubComment[];
 }
 
@@ -52,6 +70,8 @@ export interface BloggerPost {
   longText: string | null;
   isLongText: boolean;
   picUrls: string[];
+  picItems?: PostImage[];
+  urlLinks?: PostUrlLink[];
   retweet: RetweetSummary | null;
   sourceUrl: string;
   repostsCount: number;

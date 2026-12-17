@@ -171,4 +171,103 @@ describe("Weibo Desk feed parsing, storage and Obsidian inbox export", () => {
     expect(composed).toContain("weibo-im feed post 5376722112352483");
     expect(composed).toContain("weibo-im feed comments 5376722112352483");
   });
+
+  it("derives url_struct images (upgraded to https), non-image titles, and retweet pics from stored raw_json", () => {
+    const accountId = "uid:9002";
+    upsertFollowedBlogger(accountId, {
+      uid: "1401527553",
+      screenName: "tombkeeper",
+      avatarUrl: "",
+      description: "",
+      followersCount: 100,
+    });
+    const rawStatus = {
+      idstr: "5377138832179769",
+      text_raw: "转发 //@黄米高MW: 见图 http://t.cn/AXQxyI2u",
+      url_struct: [
+        {
+          short_url: "http://t.cn/A6rro2Q1",
+          long_url: "https://weibo.com/1401527553/PnwChzVdW",
+          url_title: "微博正文",
+        },
+        {
+          short_url: "http://t.cn/AXQxyI2u",
+          long_url: "https://photo.weibo.com/h5/comment/compic_id/1022:abc",
+          url_title: "查看图片",
+          pic_ids: ["pic1"],
+          pic_infos: {
+            pic1: {
+              bmiddle: { url: "http://wx3.sinaimg.cn/bmiddle/pic1.jpg" },
+              large: { url: "http://wx3.sinaimg.cn/large/pic1.jpg" },
+            },
+          },
+        },
+      ],
+      retweeted_status: {
+        idstr: "5376462665553086",
+        text_raw: "原博参考 http://t.cn/A6rro2Q1",
+        pic_ids: ["rt1"],
+        pic_infos: {
+          rt1: {
+            bmiddle: { url: "http://wx1.sinaimg.cn/bmiddle/rt1.jpg" },
+            large: { url: "http://wx1.sinaimg.cn/large/rt1.jpg" },
+          },
+        },
+      },
+    };
+    upsertBloggerPosts(accountId, [
+      {
+        post: {
+          uid: "1401527553",
+          authorName: "tombkeeper",
+          authorAvatar: "",
+          postId: "5377138832179769",
+          mblogid: "RwTest1",
+          createdAtTs: 1797493260,
+          createdAtText: "Thu Dec 17 15:41:00 +0800 2026",
+          textRaw: rawStatus.text_raw,
+          longText: null,
+          isLongText: false,
+          picUrls: [],
+          retweet: {
+            postId: "5376462665553086",
+            mblogid: "RwOrig1",
+            authorUid: "1401527553",
+            authorName: "tombkeeper",
+            text: rawStatus.retweeted_status.text_raw,
+            picUrls: [],
+            sourceUrl: "https://weibo.com/1401527553/RwOrig1",
+          },
+          sourceUrl: "https://weibo.com/1401527553/RwTest1",
+          repostsCount: 1,
+          commentsCount: 2,
+          attitudesCount: 3,
+          fetchedAt: 1797493300,
+        },
+        rawJson: JSON.stringify(rawStatus),
+      },
+    ]);
+
+    const loaded = getBloggerPost(accountId, "5377138832179769");
+    expect(loaded).not.toBeNull();
+    const imgLink = loaded?.urlLinks?.find((link) => link.shortUrl === "http://t.cn/AXQxyI2u");
+    expect(imgLink).toEqual({
+      shortUrl: "http://t.cn/AXQxyI2u",
+      longUrl: "https://photo.weibo.com/h5/comment/compic_id/1022:abc",
+      title: "查看图片",
+      images: [
+        {
+          thumbUrl: "https://wx3.sinaimg.cn/bmiddle/pic1.jpg",
+          largeUrl: "https://wx3.sinaimg.cn/large/pic1.jpg",
+        },
+      ],
+    });
+    expect(loaded?.retweet?.picItems).toEqual([
+      {
+        thumbUrl: "https://wx1.sinaimg.cn/bmiddle/rt1.jpg",
+        largeUrl: "https://wx1.sinaimg.cn/large/rt1.jpg",
+      },
+    ]);
+    expect(loaded?.retweet?.urlLinks?.some((link) => link.shortUrl === "http://t.cn/A6rro2Q1" && link.title === "微博正文")).toBe(true);
+  });
 });

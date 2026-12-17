@@ -397,7 +397,8 @@ export function AgentPanel({
                   draftOptionsLoading={draftOptionsLoading}
                   loading={snapshot.agentsLoading} locked={snapshot.creating || running}
                   onDraftChange={controller.updateDraftSession}
-                  onSetConfig={(id, value) => void controller.setConfig(id, value)} />
+                  onSetConfig={(id, value) => void controller.setConfig(id, value)}
+                  onRefreshModels={() => void controller.refreshAgents(true)} />
                 {draftConfigUnavailable && (
                   <Button type="button" size="xs" variant="outline" disabled={snapshot.creating}
                     onClick={controller.resetDraftConfig} data-testid="agent-reset-draft-config">

@@ -1,10 +1,18 @@
 import { sanitizeErrorMessage } from "@/server/weibo/errors";
 import type { AcpConfigOption, AgentDescriptor, AgentId } from "@/types/agent";
 import { getAdapterSpec, listAdapterSpecs, resolutionFingerprint, resolveAdapter, type AdapterSpec, type ResolvedAdapter } from "./adapters";
-import { findConfigOption, selectOffersValue } from "./config";
+import { currentSelectValue, findConfigOption, selectOffersValue } from "./config";
 import { ensureAgentWorkspace } from "./env";
 import { AcpError, AgentUnavailableError } from "./errors";
 import { acpGlobals } from "./globals";
+import {
+  invalidatePersistedAgentOptions,
+  prunePersistedAgentOptions,
+  readPersistedAgentOptions,
+  readPersistedModelOptions,
+  writePersistedAgentOptions,
+  writePersistedModelOptions,
+} from "./options-cache";
 import {
   createAgentSession,
   discardAgentSession,
@@ -16,18 +24,63 @@ import {
 } from "./process";
 
 const PROBE_TTL_SECONDS = 120;
-const OPTION_PROBE_TTL_SECONDS = 600;
 
 interface ProbeRunOptions {
   handshakeOnly: boolean;
   requestedModel?: string;
 }
 
+function modelCacheKey(agentId: AgentId, model: string): string {
+  return `${agentId}\0${model}`;
+}
+
+function clearMemoryModelOptions(agentId?: AgentId): void {
+  const map = acpGlobals().modelOptionProbes;
+  if (!agentId) {
+    map.clear();
+    return;
+  }
+  const prefix = `${agentId}\0`;
+  for (const key of map.keys()) {
+    if (key.startsWith(prefix)) map.delete(key);
+  }
+}
+
 function cachedAgentOptions(agentId: AgentId, fingerprint: string): AcpConfigOption[] | undefined {
-  const entry = acpGlobals().optionProbes.get(agentId);
-  if (!entry || entry.fingerprint !== fingerprint) return undefined;
-  if (nowSeconds() - entry.probedAt >= OPTION_PROBE_TTL_SECONDS) return undefined;
-  return entry.configOptions;
+  const globals = acpGlobals();
+  const entry = globals.optionProbes.get(agentId);
+  if (entry && entry.fingerprint === fingerprint) {
+    return entry.configOptions;
+  }
+  const persisted = readPersistedAgentOptions(agentId, fingerprint);
+  if (!persisted) return undefined;
+  globals.optionProbes.set(agentId, {
+    fingerprint,
+    configOptions: persisted.configOptions,
+    probedAt: persisted.probedAt,
+  });
+  return persisted.configOptions;
+}
+
+function cachedModelOptions(
+  agentId: AgentId,
+  fingerprint: string,
+  model: string
+): AcpConfigOption[] | undefined {
+  const globals = acpGlobals();
+  const key = modelCacheKey(agentId, model);
+  const entry = globals.modelOptionProbes.get(key);
+  if (entry && entry.fingerprint === fingerprint) {
+    return entry.configOptions;
+  }
+  const persisted = readPersistedModelOptions(agentId, fingerprint, model);
+  if (!persisted) return undefined;
+  globals.modelOptionProbes.set(key, {
+    fingerprint,
+    configOptions: persisted.configOptions,
+    probedAt: persisted.probedAt,
+  });
+  return persisted.configOptions;
 }
 
 function withCachedOptions(descriptor: AgentDescriptor, fingerprint: string): AgentDescriptor {
@@ -37,11 +90,48 @@ function withCachedOptions(descriptor: AgentDescriptor, fingerprint: string): Ag
 }
 
 export function recordAgentOptions(adapter: ResolvedAdapter, configOptions: AcpConfigOption[]): void {
+  const fingerprint = resolutionFingerprint(adapter);
+  const probedAt = nowSeconds();
   acpGlobals().optionProbes.set(adapter.id, {
-    fingerprint: resolutionFingerprint(adapter),
+    fingerprint,
     configOptions,
-    probedAt: nowSeconds(),
+    probedAt,
   });
+  writePersistedAgentOptions(adapter.id, fingerprint, configOptions, probedAt);
+  const currentModel = currentSelectValue(configOptions, "model");
+  if (currentModel) {
+    recordAgentModelOptions(adapter, currentModel, configOptions);
+  }
+}
+
+export function recordAgentModelOptions(
+  adapter: ResolvedAdapter,
+  model: string,
+  configOptions: AcpConfigOption[]
+): void {
+  const trimmed = model.trim();
+  if (!trimmed) return;
+  const fingerprint = resolutionFingerprint(adapter);
+  const probedAt = nowSeconds();
+  acpGlobals().modelOptionProbes.set(modelCacheKey(adapter.id, trimmed), {
+    fingerprint,
+    configOptions,
+    probedAt,
+  });
+  writePersistedModelOptions(adapter.id, fingerprint, trimmed, configOptions, probedAt);
+}
+
+export function invalidateAgentOptions(agentId?: AgentId): void {
+  const globals = acpGlobals();
+  if (!agentId) {
+    globals.optionProbes.clear();
+    clearMemoryModelOptions();
+    invalidatePersistedAgentOptions();
+    return;
+  }
+  globals.optionProbes.delete(agentId);
+  clearMemoryModelOptions(agentId);
+  invalidatePersistedAgentOptions(agentId);
 }
 
 /**
@@ -58,8 +148,16 @@ export async function listAgents(refresh: boolean): Promise<AgentDescriptor[]> {
   for (const id of globals.probes.keys()) {
     if (!configured.has(id)) globals.probes.delete(id);
   }
-  for (const id of globals.optionProbes.keys()) {
-    if (!configured.has(id) || refresh) globals.optionProbes.delete(id);
+  if (refresh) {
+    invalidateAgentOptions();
+  } else {
+    for (const id of globals.optionProbes.keys()) {
+      if (!configured.has(id)) {
+        globals.optionProbes.delete(id);
+        clearMemoryModelOptions(id);
+      }
+    }
+    prunePersistedAgentOptions(configured);
   }
   const descriptors = await Promise.all(specs.map((spec) => describeAgent(spec, refresh)));
   return descriptors.filter(agent => agent.source !== "detected" || agent.available);
@@ -83,7 +181,7 @@ async function describeAgent(spec: AdapterSpec, refresh: boolean): Promise<Agent
       probedAt: nowSeconds(),
     };
     globals.probes.delete(spec.id);
-    globals.optionProbes.delete(spec.id);
+    invalidateAgentOptions(spec.id);
     return descriptor;
   }
 
@@ -106,13 +204,9 @@ async function describeAgent(spec: AdapterSpec, refresh: boolean): Promise<Agent
   const descriptor = await probe;
   globals.probes.set(spec.id, { fingerprint, descriptor });
   if (!descriptor.available) {
-    globals.optionProbes.delete(spec.id);
+    invalidateAgentOptions(spec.id);
   } else if (descriptor.configOptions !== undefined) {
-    globals.optionProbes.set(spec.id, {
-      fingerprint,
-      configOptions: descriptor.configOptions,
-      probedAt: descriptor.probedAt,
-    });
+    recordAgentOptions(adapter, descriptor.configOptions);
   }
   return withCachedOptions(descriptor, fingerprint);
 }
@@ -138,11 +232,7 @@ export async function optionsForAgent(agentId: AgentId): Promise<AcpConfigOption
       descriptor.reasonCode ?? "AGENT_OPTIONS_UNAVAILABLE");
   }
   const options = descriptor.configOptions ?? [];
-  acpGlobals().optionProbes.set(agentId, {
-    fingerprint,
-    configOptions: options,
-    probedAt: descriptor.probedAt,
-  });
+  recordAgentOptions(adapter, options);
   return options;
 }
 
@@ -150,7 +240,17 @@ export async function optionsForAgentModel(agentId: AgentId, model: string): Pro
   const spec = getAdapterSpec(agentId);
   if (!spec) throw new AgentUnavailableError("The selected Agent is unavailable");
   const adapter = resolveAdapter(spec);
-  const key = `model-options:${agentId}:${resolutionFingerprint(adapter)}:${model}`;
+  const fingerprint = resolutionFingerprint(adapter);
+  const cached = cachedModelOptions(agentId, fingerprint, model);
+  if (cached) return cached;
+
+  const defaultCached = cachedAgentOptions(agentId, fingerprint);
+  if (defaultCached && currentSelectValue(defaultCached, "model") === model) {
+    recordAgentModelOptions(adapter, model, defaultCached);
+    return defaultCached;
+  }
+
+  const key = `model-options:${agentId}:${fingerprint}:${model}`;
   const inflight = acpGlobals().probing;
   let pending = inflight.get(key);
   if (!pending) {
@@ -159,10 +259,15 @@ export async function optionsForAgentModel(agentId: AgentId, model: string): Pro
   }
   const descriptor = await pending;
   if (!descriptor.available) {
+    if (descriptor.reasonCode === "MODEL_UNAVAILABLE") {
+      invalidateAgentOptions(agentId);
+    }
     throw new AcpError(descriptor.reason ?? "Failed to read the selected model options", 422,
       descriptor.reasonCode ?? "MODEL_OPTIONS_UNAVAILABLE");
   }
-  return descriptor.configOptions ?? [];
+  const options = descriptor.configOptions ?? [];
+  recordAgentModelOptions(adapter, model, options);
+  return options;
 }
 
 async function runProbe(adapter: ResolvedAdapter, key: string, options: ProbeRunOptions): Promise<AgentDescriptor> {
@@ -212,7 +317,7 @@ async function runProbe(adapter: ResolvedAdapter, key: string, options: ProbeRun
 export function resetProbeCache(): void {
   const globals = acpGlobals();
   globals.probes.clear();
-  globals.optionProbes.clear();
+  invalidateAgentOptions();
 }
 
 function nowSeconds(): number {

@@ -23,7 +23,7 @@ import { CODEX_MODEL_UNAVAILABLE } from "./codex-diagnostics";
 import { currentSelectValue, findConfigOption, selectOffersValue, type ConfigOptionKind } from "./config";
 import { composePrompt } from "./context";
 import { ensureAgentWorkspace } from "./env";
-import { recordAgentOptions } from "./probe";
+import { invalidateAgentOptions, recordAgentModelOptions, recordAgentOptions } from "./probe";
 import {
   AcpError,
   AgentUnavailableError,
@@ -195,6 +195,10 @@ export function acquireProcess(record: AgentSessionRecord): ManagedProcess {
       await initializeAgent(managed);
       await loadAgentSession(managed, record.acpSessionId, record.cwd);
       await restoreSessionConfig(managed, record);
+      const restoredModel = currentSelectValue(managed.configOptions, "model");
+      if (restoredModel && managed.configOptions.length > 0) {
+        recordAgentModelOptions(adapter, restoredModel, managed.configOptions);
+      }
       markReady(managed);
       recordCurrentConfig(managed);
     } catch (error: unknown) {
@@ -225,6 +229,7 @@ export async function createSession(input: CreateAgentSessionRequest): Promise<A
     recordAgentOptions(adapter, managed.configOptions);
     if (input.model !== undefined) {
       await selectOption(managed, "model", input.model);
+      recordAgentModelOptions(adapter, input.model, managed.configOptions);
     }
     if (input.effort !== undefined) {
       await selectOption(managed, "effort", input.effort);
@@ -233,6 +238,12 @@ export async function createSession(input: CreateAgentSessionRequest): Promise<A
   try {
     await managed.ready;
   } catch (error: unknown) {
+    if (
+      error instanceof InvalidParamsError ||
+      (error instanceof AcpError && error.errorCode === "MODEL_UNAVAILABLE")
+    ) {
+      invalidateAgentOptions(input.agentId);
+    }
     const failure = toAcpError(managed, error, "session.new");
     retireProcess(managed, "failed");
     await waitForExit(managed);
@@ -365,8 +376,12 @@ export async function setSessionConfig(
     : option && typeof input.value === "string" && selectOffersValue(option, input.value);
   if (!allowed) throw new InvalidParamsError("The Agent did not offer this configuration value");
   const options = await setConfigOption(managed, input.configId, input.value);
+  const activeModel = currentSelectValue(options, "model");
+  if (activeModel) {
+    recordAgentModelOptions(managed.adapter, activeModel, options);
+  }
   updateAgentSession(id, {
-    model: currentSelectValue(options, "model"),
+    model: activeModel,
     effort: currentSelectValue(options, "effort"),
     updatedAt: nowSeconds(),
   });
