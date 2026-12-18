@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { getBloggerPost } from "@/server/feed/store";
 import {
   deleteAgentSession,
   getAgentSession,
@@ -7,6 +8,7 @@ import {
   updateAgentSession,
 } from "@/server/store";
 import { InvalidParamsError } from "@/server/weibo/errors";
+import { getServerSession } from "@/server/weibo/session";
 import type {
   AcpConfigOption,
   AgentSessionEvent,
@@ -69,6 +71,8 @@ import {
  */
 
 const TITLE_LENGTH = 80;
+const POST_TITLE_EXCERPT_LENGTH = 24;
+const CJK_PATTERN = /[\u3400-\u4dbf\u4e00-\u9fff]/u;
 /** Per-session user prompts keyed by turnId so persisted snapshots preserve user questions. */
 const sessionTurnPrompts = new Map<string, Map<string, string>>();
 
@@ -115,11 +119,67 @@ function deriveTitle(text: string): string {
   return firstLine.length > TITLE_LENGTH ? `${firstLine.slice(0, TITLE_LENGTH - 1)}…` : firstLine;
 }
 
+function cleanPostExcerpt(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function shouldAcceptAgentTitle(currentTitle: string | null, incomingTitle: string): boolean {
+  const next = incomingTitle.trim();
+  if (!next) return false;
+  if (currentTitle && CJK_PATTERN.test(currentTitle) && !CJK_PATTERN.test(next)) {
+    return false;
+  }
+  return true;
+}
+
+export function formatPostSessionTitle(
+  authorName: string,
+  primaryText: string,
+  retweetText?: string | null,
+  fallbackPrompt?: string
+): string {
+  const author = authorName.trim();
+  const primary = cleanPostExcerpt(primaryText);
+  const isBareRepost =
+    primary.length === 0 ||
+    /^转发(?:微博)?[。.!！]*$/.test(primary) ||
+    (primary.length < 6 && Boolean(retweetText && cleanPostExcerpt(retweetText).length > 0));
+  const body = isBareRepost && retweetText ? cleanPostExcerpt(retweetText) : primary;
+  const rawSnippet = body || (fallbackPrompt ? deriveTitle(fallbackPrompt) : "");
+  const snippet =
+    rawSnippet.length > POST_TITLE_EXCERPT_LENGTH
+      ? `${rawSnippet.slice(0, POST_TITLE_EXCERPT_LENGTH - 1)}…`
+      : rawSnippet;
+  const combined = author && snippet ? `${author} · ${snippet}` : author || snippet || "微博讨论";
+  return combined.length > TITLE_LENGTH ? `${combined.slice(0, TITLE_LENGTH - 1)}…` : combined;
+}
+
+function deriveSessionTitle(promptText: string, postId?: string | null): string {
+  if (postId) {
+    const session = getServerSession();
+    const post = session ? getBloggerPost(session.accountId, postId) : null;
+    if (post) {
+      return formatPostSessionTitle(
+        post.authorName,
+        post.longText || post.textRaw,
+        post.retweet ? post.retweet.longText || post.retweet.text : null,
+        promptText
+      );
+    }
+  }
+  return deriveTitle(promptText);
+}
+
 const indexHooks: ProcessHooks = {
   onTitle(managed, title) {
-    if (getAgentSession(managed.sessionId)) {
-      updateAgentSession(managed.sessionId, { title, updatedAt: nowSeconds() });
-    }
+    const existing = getAgentSession(managed.sessionId);
+    if (!existing) return;
+    const trimmed = title.trim();
+    if (!shouldAcceptAgentTitle(existing.title, trimmed)) return;
+    updateAgentSession(managed.sessionId, { title: trimmed, updatedAt: nowSeconds() });
   },
   onConfig(managed) {
     if (managed.state === "ready") recordCurrentConfig(managed);
@@ -364,7 +424,7 @@ export async function promptSession(id: string, input: PromptRequest): Promise<{
   updateAgentSession(id, {
     promptCount: record.promptCount + 1,
     conversationKey: effectiveKey,
-    title: record.title ?? deriveTitle(input.text),
+    title: record.title ?? deriveSessionTitle(input.text, input.postId),
     updatedAt: nowSeconds(),
   });
   void runTurn(managed, turnId, text);

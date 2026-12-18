@@ -795,6 +795,19 @@ describe("ACP runtime against the fake agent", () => {
     expect(getAgentSession(session.id)).toMatchObject({ title: "Stored title", promptCount: 2 });
   });
 
+  it("ignores English-only title overwrites when the session already has a Chinese title", async () => {
+    harness = setupAcpHarness();
+    const { session } = await createSession({ agentId: "custom-claude" });
+    await promptSession(session.id, { text: "帮我分析这条微博的机会 [title:Weibo Post Risk Analysis]" });
+    const managed = getLiveProcess(session.id)!;
+    await waitUntil(() => managed.turn === null, 5000, "turn end");
+    expect(getAgentSession(session.id)?.title).toBe("帮我分析这条微博的机会 [title:Weibo Post Risk Analysis]");
+
+    await promptSession(session.id, { text: "继续展开 [title:微博风险与机会总结]" });
+    await waitUntil(() => getAgentSession(session.id)?.title === "微博风险与机会总结", 5000, "chinese title update");
+    expect(getAgentSession(session.id)?.title).toBe("微博风险与机会总结");
+  });
+
   it("reports a clear failure when the bundled AGENTS.md is missing", async () => {
     harness = setupAcpHarness({
       agentsTemplate: path.join(process.cwd(), "resources", "agent-workspace", "does-not-exist.md"),
