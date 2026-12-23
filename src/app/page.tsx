@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useRef, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { Bot, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { IMFilterType, IMSettings, type WeiboMessage } from "@/types/im";
@@ -37,7 +37,13 @@ function toConversationKey(value: string | null): ConversationKey | null {
   return value.startsWith("group:") || value.startsWith("dm:") ? (value as ConversationKey) : null;
 }
 
+const subscribeNoop = () => () => {};
+const getIsMacClient = () =>
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
+const getIsMacServer = () => false;
+
 export default function Home() {
+  const isMac = useSyncExternalStore(subscribeNoop, getIsMacClient, getIsMacServer);
   const [workspaceTab, setWorkspaceTab] = useState<"im" | "feed">("feed");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
@@ -244,11 +250,14 @@ export default function Home() {
           <div className="flex h-full min-h-0 flex-col bg-sidebar">
             <div
               data-tauri-drag-region
-              className="flex h-14 shrink-0 items-center gap-1.5 bg-card pr-3 pl-[78px] shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              className={`flex h-14 shrink-0 items-center gap-1.5 bg-card pr-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
+                isMac ? "pl-[78px]" : "pl-3"
+              }`}
             >
               <div className="flex min-w-0 flex-1 items-center gap-1">
                 <button
                   type="button"
+                  data-testid="workspace-tab-feed"
                   onClick={() => handleSwitchTab("feed")}
                   className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
                     workspaceTab === "feed"
@@ -260,6 +269,7 @@ export default function Home() {
                 </button>
                 <button
                   type="button"
+                  data-testid="workspace-tab-im"
                   onClick={() => handleSwitchTab("im")}
                   className={`h-8 flex-1 rounded-lg text-2xs font-medium transition-colors ${
                     workspaceTab === "im"
@@ -337,7 +347,7 @@ export default function Home() {
           <div className="relative flex min-h-0 flex-1 flex-col">
             <MessagePane
               key={paneKey}
-              overlayTrafficLights={sidebarCollapsed}
+              overlayTrafficLights={isMac && sidebarCollapsed}
               leadingAction={
                 sidebarCollapsed ? (
                   <button
@@ -419,6 +429,7 @@ export default function Home() {
             loginPending={loginPending}
             onLogin={handleLogin}
             sidebarCollapsed={sidebarCollapsed}
+            overlayTrafficLights={isMac && sidebarCollapsed}
             agentOpen={agentOpen}
             onExpandSidebar={() => setSidebarCollapsed(false)}
             onOpenAgent={() => setAgentOpen(true)}

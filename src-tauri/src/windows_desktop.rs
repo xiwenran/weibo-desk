@@ -71,11 +71,11 @@ pub fn show_main(app: &AppHandle) {
 }
 
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "打开微博私信", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出微博私信", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "打开 Weibo Desk", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出 Weibo Desk", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
     let mut tray = TrayIconBuilder::with_id("weibo-im")
-        .tooltip("微博私信")
+        .tooltip("Weibo Desk")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -103,7 +103,7 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
 pub fn show_startup_error(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-    let title: Vec<u16> = "Weibo IM 无法启动".encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "Weibo Desk 无法启动".encode_utf16().chain(Some(0)).collect();
     // The main window may not exist yet. Both strings remain valid until the dialog closes.
     unsafe {
         MessageBoxW(

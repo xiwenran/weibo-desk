@@ -77,7 +77,7 @@ fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
     app.path()
         .app_data_dir()
-        .map_err(|_| "无法定位 Weibo IM 的数据目录。".into())
+        .map_err(|_| "无法定位 Weibo Desk 的数据目录。".into())
 }
 
 fn read_settings(directory: &Path) -> Result<AgentSettings, String> {

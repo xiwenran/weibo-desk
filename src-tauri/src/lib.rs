@@ -332,7 +332,7 @@ fn report_startup_failure(app: &tauri::App, error: &dyn std::error::Error, busy:
     #[cfg(target_os = "macos")]
     if let Some(main) = objc2_foundation::MainThreadMarker::new() {
         let alert = objc2_app_kit::NSAlert::new(main);
-        alert.setMessageText(&objc2_foundation::NSString::from_str("Weibo IM 无法启动"));
+        alert.setMessageText(&objc2_foundation::NSString::from_str("Weibo Desk 无法启动"));
         alert.setInformativeText(&objc2_foundation::NSString::from_str(&message));
         alert.runModal();
     }

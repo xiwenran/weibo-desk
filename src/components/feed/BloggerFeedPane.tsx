@@ -44,6 +44,7 @@ interface BloggerFeedPaneProps {
   loginPending?: boolean;
   onLogin?: () => void;
   sidebarCollapsed?: boolean;
+  overlayTrafficLights?: boolean;
   agentOpen?: boolean;
   onExpandSidebar?: () => void;
   onOpenAgent?: () => void;
@@ -257,6 +258,7 @@ export function BloggerFeedPane({
   loginPending = false,
   onLogin,
   sidebarCollapsed,
+  overlayTrafficLights = false,
   agentOpen,
   onExpandSidebar,
   onOpenAgent,
@@ -358,7 +360,7 @@ export function BloggerFeedPane({
       <header
         data-tauri-drag-region
         className={`flex h-14 shrink-0 items-center gap-2 bg-card pr-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
-          sidebarCollapsed ? "pl-[78px]" : "pl-5"
+          overlayTrafficLights ? "pl-[78px]" : "pl-5"
         }`}
       >
         {sidebarCollapsed && onExpandSidebar && (
